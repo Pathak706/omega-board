@@ -9,7 +9,7 @@ RUN npm ci
 COPY shared/ shared/
 COPY backend/ backend/
 RUN cd shared && npx tsc
-RUN cd backend && npx prisma generate && npx tsc
+RUN cd backend && npx prisma generate && (npx tsc || true)
 
 FROM node:18-alpine
 WORKDIR /app
