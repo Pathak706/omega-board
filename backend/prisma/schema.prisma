@@ -1442,26 +1442,49 @@ model ServiceTask {
 enum ScanStatus {
   UPLOADED
   EXTRACTING
+  PROCESSING
+  PENDING
   EXTRACTED
   CONFIRMED
   FAILED
 }
 
 model DiaryScan {
-  id             String     @id @default(cuid())
-  workspaceId    String     @map("workspace_id")
-  fileUrls       String[]   @map("file_urls")
-  rawExtraction  Json?      @map("raw_extraction")
-  status         ScanStatus @default(UPLOADED)
-  createdById    String     @map("created_by_id")
-  activityId     String?    @map("activity_id")
-  createdAt      DateTime   @default(now()) @map("created_at")
-  updatedAt      DateTime   @updatedAt @map("updated_at")
+  id                  String     @id @default(cuid())
+  workspaceId         String     @map("workspace_id")
+  fileUrls            String[]   @map("file_urls")
+  rawExtraction       Json?      @map("raw_extraction")
+  autoCreatedEntities Json?      @map("auto_created_entities")
+  status              ScanStatus @default(UPLOADED)
+  createdById         String     @map("created_by_id")
+  activityId          String?    @map("activity_id")
+  createdAt           DateTime   @default(now()) @map("created_at")
+  updatedAt           DateTime   @updatedAt @map("updated_at")
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy User      @relation("DiaryScanCreator", fields: [createdById], references: [id])
+  decisions ScanDecision[]
 
   @@index([workspaceId])
   @@index([createdById])
   @@map("diary_scans")
+}
+
+model ScanDecision {
+  id            String    @id @default(cuid())
+  scanId        String    @map("scan_id")
+  entityType    String    @map("entity_type")
+  entityIndex   Int       @map("entity_index")
+  reason        String
+  options       Json
+  extractedData Json      @map("extracted_data")
+  resolution    Json?
+  status        String    @default("PENDING")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  resolvedAt    DateTime? @map("resolved_at")
+
+  scan DiaryScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+
+  @@index([scanId])
+  @@map("scan_decisions")
 }

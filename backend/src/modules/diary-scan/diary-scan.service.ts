@@ -63,7 +63,7 @@ export interface ConfirmedScanData {
   deals: ConfirmedDeal[];
 }
 
-interface MatchCandidate {
+export interface MatchCandidate {
   id: string;
   firstName: string;
   lastName: string;
@@ -71,7 +71,7 @@ interface MatchCandidate {
   score: number;
 }
 
-interface ProductMatchCandidate {
+export interface ProductMatchCandidate {
   id: string;
   name: string;
   category: string;
@@ -316,10 +316,184 @@ export async function getScan(scanId: string) {
 }
 
 // ============================================================================
+// GET SCAN WITH DECISIONS
+// ============================================================================
+
+export async function getScanWithDecisions(scanId: string) {
+  const scan = await prisma.diaryScan.findUnique({
+    where: { id: scanId },
+    include: {
+      createdBy: { select: { id: true, firstName: true, lastName: true } },
+      decisions: { orderBy: { createdAt: 'asc' } },
+    },
+  });
+  if (!scan) throw new AppError('Scan not found', 404);
+  return scan;
+}
+
+// ============================================================================
+// GET PENDING DECISIONS
+// ============================================================================
+
+export async function getPendingDecisions(scanId: string) {
+  const scan = await prisma.diaryScan.findUnique({ where: { id: scanId } });
+  if (!scan) throw new AppError('Scan not found', 404);
+
+  return prisma.scanDecision.findMany({
+    where: { scanId, status: 'PENDING' },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
+// ============================================================================
+// RESOLVE DECISION
+// ============================================================================
+
+export async function resolveDecision(
+  scanId: string,
+  decisionId: string,
+  workspaceId: string,
+  userId: string,
+  resolution: any,
+) {
+  // Atomic claim: only proceed if status is still PENDING
+  const claimed = await prisma.scanDecision.updateMany({
+    where: { id: decisionId, scanId, status: 'PENDING' },
+    data: { status: 'RESOLVING' },
+  });
+  if (claimed.count === 0) {
+    // Either not found or already handled
+    const decision = await prisma.scanDecision.findUnique({ where: { id: decisionId } });
+    if (!decision) throw new AppError('Decision not found', 404);
+    if (decision.scanId !== scanId) throw new AppError('Decision does not belong to this scan', 400);
+    throw new AppError('Decision already resolved', 400);
+  }
+
+  const decision = await prisma.scanDecision.findUnique({ where: { id: decisionId } });
+  if (!decision) throw new AppError('Decision not found', 404);
+
+  let createdEntity: { entityType: string; id: string; label: string; detail?: string } | null = null;
+  const extracted = decision.extractedData as any;
+
+  if (decision.entityType === 'contact') {
+    if (resolution.existingContactId) {
+      createdEntity = { entityType: 'contact', id: resolution.existingContactId, label: `${extracted.firstName} ${extracted.lastName}`, detail: 'Linked to existing contact' };
+    } else {
+      const created = await createContact(workspaceId, userId, {
+        firstName: resolution.firstName || extracted.firstName,
+        lastName: resolution.lastName || extracted.lastName,
+        email: resolution.email || extracted.email || undefined,
+        phone: resolution.phone || extracted.phone || undefined,
+        type: resolution.type || extracted.type || 'CLIENT',
+        notes: extracted.notes || undefined,
+      });
+      createdEntity = { entityType: 'contact', id: created.id, label: `${created.firstName} ${created.lastName}`, detail: 'Created new contact' };
+    }
+  } else if (decision.entityType === 'investment') {
+    const contactId = resolution.contactId;
+    const productId = resolution.productId;
+    if (contactId && productId) {
+      const created = await createInvestment(workspaceId, userId, {
+        contactId,
+        productId,
+        amount: resolution.amount || extracted.amount,
+        purchaseDate: resolution.purchaseDate || extracted.date || new Date().toISOString().split('T')[0]!,
+        status: 'PENDING' as InvestmentStatus,
+        notes: extracted.notes || undefined,
+      });
+      createdEntity = { entityType: 'investment', id: created.id, label: `₹${(resolution.amount || extracted.amount).toLocaleString('en-IN')}`, detail: 'Investment created' };
+    }
+  } else if (decision.entityType === 'serviceTask') {
+    const contactId = resolution.contactId;
+    if (contactId) {
+      const created = await createServiceTask(workspaceId, userId, {
+        contactId,
+        title: resolution.title || extracted.title,
+        type: (resolution.type || extracted.type || 'GENERAL') as ServiceTaskType,
+        priority: (resolution.priority || extracted.priority || 'MEDIUM') as Priority,
+        dueDate: resolution.dueDate || extracted.dueDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0]!,
+        description: extracted.description || undefined,
+      });
+      createdEntity = { entityType: 'serviceTask', id: created.id, label: created.title, detail: 'Task created' };
+    }
+  } else if (decision.entityType === 'deal') {
+    const created = await createDeal(workspaceId, userId, {
+      name: resolution.name || extracted.name,
+      type: (resolution.type || extracted.type) as any,
+      value: resolution.value ?? extracted.value ?? undefined,
+      stage: (resolution.stage || extracted.stage || 'SOURCING') as any,
+    });
+    createdEntity = { entityType: 'deal', id: created.id, label: created.name, detail: 'Deal created' };
+  }
+
+  // Mark decision as resolved
+  await prisma.scanDecision.update({
+    where: { id: decisionId },
+    data: { status: 'RESOLVED', resolution: resolution as any, resolvedAt: new Date() },
+  });
+
+  // Check if all decisions are now resolved
+  await checkAndFinalizeScan(scanId);
+
+  return createdEntity;
+}
+
+// ============================================================================
+// SKIP DECISION
+// ============================================================================
+
+export async function skipDecision(scanId: string, decisionId: string) {
+  // Atomic claim: only proceed if status is still PENDING
+  const claimed = await prisma.scanDecision.updateMany({
+    where: { id: decisionId, scanId, status: 'PENDING' },
+    data: { status: 'SKIPPED', resolvedAt: new Date() },
+  });
+  if (claimed.count === 0) {
+    const decision = await prisma.scanDecision.findUnique({ where: { id: decisionId } });
+    if (!decision) throw new AppError('Decision not found', 404);
+    if (decision.scanId !== scanId) throw new AppError('Decision does not belong to this scan', 400);
+    throw new AppError('Decision already resolved', 400);
+  }
+
+  await checkAndFinalizeScan(scanId);
+}
+
+// ============================================================================
+// CHECK AND FINALIZE SCAN
+// ============================================================================
+
+async function checkAndFinalizeScan(scanId: string) {
+  const remaining = await prisma.scanDecision.count({ where: { scanId, status: { in: ['PENDING', 'RESOLVING'] } } });
+
+  if (remaining === 0) {
+    await prisma.diaryScan.update({ where: { id: scanId }, data: { status: 'CONFIRMED' } });
+
+    const scan = await prisma.diaryScan.findUnique({ where: { id: scanId } });
+    const autoCreated = (scan?.autoCreatedEntities as any) || {};
+    const resolvedDecisions = await prisma.scanDecision.count({ where: { scanId, status: 'RESOLVED' } });
+
+    const { emitToScan } = await import('../../websocket/socket.js');
+    emitToScan(scanId, 'scan:complete', {
+      scanId,
+      summary: {
+        totalCreated: (autoCreated.contacts?.length || 0) + 1 + (autoCreated.investments?.length || 0) + (autoCreated.serviceTasks?.length || 0) + (autoCreated.deals?.length || 0) + resolvedDecisions,
+        breakdown: {
+          contacts: autoCreated.contacts?.length || 0,
+          activities: 1,
+          investments: autoCreated.investments?.length || 0,
+          serviceTasks: autoCreated.serviceTasks?.length || 0,
+          deals: autoCreated.deals?.length || 0,
+        },
+      },
+    });
+  }
+}
+
+// ============================================================================
 // ENTITY MATCHING HELPERS
 // ============================================================================
 
-function findContactMatches(
+export function findContactMatches(
   extracted: { firstName: string; lastName: string },
   existing: Array<{ id: string; firstName: string; lastName: string; email: string | null }>,
 ): MatchCandidate[] {
@@ -353,7 +527,7 @@ function findContactMatches(
     .slice(0, 5);
 }
 
-function findProductMatches(
+export function findProductMatches(
   extractedName: string,
   existing: Array<{ id: string; name: string; category: string }>,
 ): ProductMatchCandidate[] {

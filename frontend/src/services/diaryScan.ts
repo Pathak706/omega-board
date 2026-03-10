@@ -77,17 +77,17 @@ export interface ProductMatchCandidate {
   score: number;
 }
 
-export interface ExtractionResult {
-  extraction: DiaryExtraction;
-  matchedContacts: Array<{
-    extracted: ExtractedContact;
-    candidates: MatchCandidate[];
-  }>;
-  matchedProducts: Array<{
-    extracted: string;
-    candidates: ProductMatchCandidate[];
-  }>;
-  scanId: string;
+export interface ScanDecision {
+  id: string;
+  entityType: string;
+  entityIndex: number;
+  reason: string;
+  options: any;
+  extractedData: any;
+  resolution: any;
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
 }
 
 export interface ScanRecord {
@@ -95,17 +95,17 @@ export interface ScanRecord {
   fileUrls: string[];
   status: string;
   rawExtraction: DiaryExtraction | null;
+  autoCreatedEntities: {
+    contacts: number;
+    activities: number;
+    investments: number;
+    serviceTasks: number;
+    deals: number;
+  } | null;
+  decisions?: ScanDecision[];
   activityId: string | null;
   createdAt: string;
   createdBy?: { id: string; firstName: string; lastName: string };
-}
-
-export interface ConfirmResult {
-  activityId: string;
-  contactIds: string[];
-  investmentIds: string[];
-  serviceTaskIds: string[];
-  dealIds: string[];
 }
 
 // ============================================================================
@@ -122,13 +122,8 @@ export const diaryScanApi = {
     return response.data;
   },
 
-  extract: async (scanId: string, workspaceId: string): Promise<ApiResponse<ExtractionResult>> => {
-    const response = await api.post(`/diary-scan/${scanId}/extract`, { workspaceId });
-    return response.data;
-  },
-
-  confirm: async (scanId: string, data: any): Promise<ApiResponse<ConfirmResult>> => {
-    const response = await api.post(`/diary-scan/${scanId}/confirm`, data);
+  process: async (scanId: string, workspaceId: string): Promise<ApiResponse<{ status: string; scanId: string }>> => {
+    const response = await api.post(`/diary-scan/${scanId}/process`, { workspaceId });
     return response.data;
   },
 
@@ -139,6 +134,21 @@ export const diaryScanApi = {
 
   list: async (workspaceId: string): Promise<ApiResponse<ScanRecord[]>> => {
     const response = await api.get(`/diary-scan/workspace/${workspaceId}`);
+    return response.data;
+  },
+
+  getDecisions: async (scanId: string): Promise<ApiResponse<ScanDecision[]>> => {
+    const response = await api.get(`/diary-scan/${scanId}/decisions`);
+    return response.data;
+  },
+
+  resolveDecision: async (scanId: string, decisionId: string, resolution: any): Promise<ApiResponse<any>> => {
+    const response = await api.post(`/diary-scan/${scanId}/decisions/${decisionId}/resolve`, resolution);
+    return response.data;
+  },
+
+  skipDecision: async (scanId: string, decisionId: string): Promise<ApiResponse<any>> => {
+    const response = await api.post(`/diary-scan/${scanId}/decisions/${decisionId}/skip`);
     return response.data;
   },
 };

@@ -1,51 +1,292 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Camera, Upload, Loader2, AlertTriangle, CheckCircle, X, Plus, Trash2,
-  ChevronDown, ChevronUp, FileText, ArrowLeft, ArrowRight,
+  Camera, Upload, Loader2, AlertTriangle, CheckCircle, X,
+  FileText, ChevronRight, RotateCcw, Sparkles, HelpCircle, SkipForward,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import {
-  diaryScanApi,
-  ExtractionResult,
-  ExtractedContact,
-  ExtractedInvestment,
-  ExtractedServiceTask,
-  ExtractedDeal,
-  MatchCandidate,
-  ProductMatchCandidate,
-} from '../services/diaryScan';
+import { diaryScanApi, ScanDecision } from '../services/diaryScan';
 import { workspacesApi } from '../services/workspaces';
+import {
+  useScanRealtime,
+  ScanAgentStatusPayload,
+  ScanEntityCreatedPayload,
+  ScanDecisionsNeededPayload,
+  ScanCompletePayload,
+} from '../hooks/useScanRealtime';
 
 // ============================================================================
-// CONSTANTS
+// TYPES
 // ============================================================================
 
-const ACTIVITY_TYPES = ['CALL', 'EMAIL', 'MEETING', 'NOTE', 'TASK', 'SITE_VISIT'];
-const CHANNELS = ['ONLINE', 'OFFLINE', 'F2F'];
-const CONTACT_TYPES = ['CLIENT', 'PROSPECT_CLIENT', 'INVESTOR', 'FOUNDER', 'PARTNER', 'ADVISOR', 'OTHER'];
-const TASK_TYPES = ['PORTFOLIO_REVIEW', 'GOAL_TRACKING', 'GAP_ANALYSIS', 'CASH_FLOW_REVIEW', 'GENERAL'];
-const PRIORITIES = ['LOW', 'MEDIUM', 'HIGH'];
-const DEAL_TYPES = ['INVESTMENT', 'FUNDRAISING', 'CO_INVESTMENT', 'SECONDARY', 'EXIT'];
-const DEAL_STAGES = ['SOURCING', 'SCREENING', 'DUE_DILIGENCE', 'IC_REVIEW', 'TERM_SHEET', 'NEGOTIATION', 'CLOSING'];
+interface FeedItem {
+  id: string;
+  type: 'status' | 'entity' | 'decision' | 'complete' | 'error';
+  icon: 'spinner' | 'check' | 'warn' | 'sparkle' | 'error';
+  text: string;
+  detail?: string;
+  timestamp: number;
+}
 
-const typeLabels: Record<string, string> = {
-  PORTFOLIO_REVIEW: 'Portfolio Review', GOAL_TRACKING: 'Goal Tracking',
-  GAP_ANALYSIS: 'Gap Analysis', CASH_FLOW_REVIEW: 'Cash Flow Review', GENERAL: 'General',
-};
+type PageMode = 'upload' | 'processing' | 'decisions' | 'done';
 
-const formatCurrency = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
-
-type Step = 'upload' | 'processing' | 'review' | 'confirm';
+const formatCurrency = (n: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
 
 // ============================================================================
-// CONFIDENCE BADGE
+// FEED ITEM COMPONENT
 // ============================================================================
 
-function ConfidenceBadge({ value }: { value: number }) {
-  if (value >= 0.8) return <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-green-100 text-green-700">{Math.round(value * 100)}%</span>;
-  if (value >= 0.5) return <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-yellow-100 text-yellow-700">{Math.round(value * 100)}%</span>;
-  return <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-red-100 text-red-700">{Math.round(value * 100)}%</span>;
+function FeedItemRow({ item }: { item: FeedItem }) {
+  const iconMap = {
+    spinner: <Loader2 className="h-4 w-4 animate-spin text-blue-500" />,
+    check: <CheckCircle className="h-4 w-4 text-green-500" />,
+    warn: <AlertTriangle className="h-4 w-4 text-amber-500" />,
+    sparkle: <Sparkles className="h-4 w-4 text-purple-500" />,
+    error: <X className="h-4 w-4 text-red-500" />,
+  };
+
+  return (
+    <div className="flex items-start gap-3 py-2 animate-fadeIn">
+      <div className="mt-0.5 shrink-0">{iconMap[item.icon]}</div>
+      <div className="min-w-0">
+        <p className="text-sm text-gray-800">{item.text}</p>
+        {item.detail && <p className="text-xs text-gray-500 mt-0.5">{item.detail}</p>}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// DECISION CARD COMPONENT
+// ============================================================================
+
+function DecisionCard({
+  decision,
+  scanId,
+  onResolved,
+}: {
+  decision: ScanDecision;
+  scanId: string;
+  onResolved: (decisionId: string) => void;
+}) {
+  const [resolving, setResolving] = useState(false);
+  const [selectedOption, setSelectedOption] = useState<string>('');
+  const [customValue, setCustomValue] = useState('');
+
+  const options = decision.options as any;
+  const extracted = decision.extractedData as any;
+
+  const handleResolve = async (resolution: any) => {
+    setResolving(true);
+    try {
+      await diaryScanApi.resolveDecision(scanId, decision.id, {
+        workspaceId: resolution.workspaceId || '',
+        ...resolution,
+      });
+      onResolved(decision.id);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to resolve');
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  const handleSkip = async () => {
+    setResolving(true);
+    try {
+      await diaryScanApi.skipDecision(scanId, decision.id);
+      onResolved(decision.id);
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to skip');
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  // Contact ambiguity — multiple candidates
+  if (decision.entityType === 'contact' && options?.candidates?.length > 0) {
+    return (
+      <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-3">
+        <div className="flex items-start gap-2">
+          <HelpCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-sm font-medium text-gray-900">{decision.reason}</p>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Found "{extracted?.firstName} {extracted?.lastName}" in your notes
+            </p>
+          </div>
+        </div>
+        <div className="space-y-2">
+          {options.candidates.map((c: any) => (
+            <label key={c.id} className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+              <input
+                type="radio"
+                name={`decision-${decision.id}`}
+                value={c.id}
+                checked={selectedOption === c.id}
+                onChange={() => setSelectedOption(c.id)}
+                className="text-blue-600"
+              />
+              <span className="text-sm text-gray-800">
+                {c.firstName} {c.lastName} {c.email ? `(${c.email})` : ''}
+              </span>
+              <span className="text-xs text-gray-400 ml-auto">{Math.round(c.score * 100)}%</span>
+            </label>
+          ))}
+          <label className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 cursor-pointer">
+            <input
+              type="radio"
+              name={`decision-${decision.id}`}
+              value="__create_new__"
+              checked={selectedOption === '__create_new__'}
+              onChange={() => setSelectedOption('__create_new__')}
+              className="text-blue-600"
+            />
+            <span className="text-sm text-gray-800">Create new contact</span>
+          </label>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => handleResolve({
+              action: selectedOption === '__create_new__' ? 'create' : 'useExisting',
+              existingContactId: selectedOption === '__create_new__' ? undefined : selectedOption,
+            })}
+            disabled={!selectedOption || resolving}
+            className="btn-primary text-sm px-4 py-1.5 flex items-center gap-1"
+          >
+            {resolving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
+            Confirm
+          </button>
+          <button onClick={handleSkip} disabled={resolving} className="btn-secondary text-sm px-4 py-1.5 flex items-center gap-1">
+            <SkipForward className="h-3 w-3" /> Skip
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Low-confidence contact — confirm creation
+  if (decision.entityType === 'contact') {
+    return (
+      <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-3">
+        <div className="flex items-start gap-2">
+          <HelpCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-sm font-medium text-gray-900">{decision.reason}</p>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Extracted: {extracted?.firstName} {extracted?.lastName}
+              {extracted?.phone ? ` | ${extracted.phone}` : ''}
+              {extracted?.email ? ` | ${extracted.email}` : ''}
+            </p>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => handleResolve({ action: 'create' })}
+            disabled={resolving}
+            className="btn-primary text-sm px-4 py-1.5 flex items-center gap-1"
+          >
+            {resolving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
+            Create Contact
+          </button>
+          <button onClick={handleSkip} disabled={resolving} className="btn-secondary text-sm px-4 py-1.5 flex items-center gap-1">
+            <SkipForward className="h-3 w-3" /> Skip
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Investment — missing product or uncertain amount
+  if (decision.entityType === 'investment') {
+    return (
+      <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-3">
+        <div className="flex items-start gap-2">
+          <HelpCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-sm font-medium text-gray-900">{decision.reason}</p>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {extracted?.productName ? `Product: ${extracted.productName} | ` : ''}
+              Amount: {extracted?.amountRaw || extracted?.amount || 'Unknown'}
+            </p>
+          </div>
+        </div>
+        {options?.productCandidates?.length > 0 && (
+          <div>
+            <label className="label text-xs">Select product</label>
+            <select
+              className="input text-sm"
+              value={selectedOption}
+              onChange={(e) => setSelectedOption(e.target.value)}
+            >
+              <option value="">Choose a product...</option>
+              {options.productCandidates.map((p: any) => (
+                <option key={p.id} value={p.id}>{p.name} ({p.category})</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {decision.reason.toLowerCase().includes('amount') && (
+          <div>
+            <label className="label text-xs">Verify amount (INR)</label>
+            <input
+              className="input text-sm"
+              type="number"
+              placeholder={String(extracted?.amount || '')}
+              value={customValue}
+              onChange={(e) => setCustomValue(e.target.value)}
+            />
+          </div>
+        )}
+        <div className="flex gap-2">
+          <button
+            onClick={() => handleResolve({
+              action: 'create',
+              productId: selectedOption || undefined,
+              amount: customValue ? Number(customValue) : undefined,
+            })}
+            disabled={resolving}
+            className="btn-primary text-sm px-4 py-1.5 flex items-center gap-1"
+          >
+            {resolving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
+            Confirm
+          </button>
+          <button onClick={handleSkip} disabled={resolving} className="btn-secondary text-sm px-4 py-1.5 flex items-center gap-1">
+            <SkipForward className="h-3 w-3" /> Skip
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Generic decision card (serviceTask, deal, etc.)
+  return (
+    <div className="bg-white border border-amber-200 rounded-xl p-4 space-y-3">
+      <div className="flex items-start gap-2">
+        <HelpCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+        <div>
+          <p className="text-sm font-medium text-gray-900">{decision.reason}</p>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Type: {decision.entityType} | Data: {JSON.stringify(extracted).slice(0, 100)}...
+          </p>
+        </div>
+      </div>
+      <div className="flex gap-2">
+        <button
+          onClick={() => handleResolve({ action: 'create' })}
+          disabled={resolving}
+          className="btn-primary text-sm px-4 py-1.5 flex items-center gap-1"
+        >
+          {resolving ? <Loader2 className="h-3 w-3 animate-spin" /> : <CheckCircle className="h-3 w-3" />}
+          Create Anyway
+        </button>
+        <button onClick={handleSkip} disabled={resolving} className="btn-secondary text-sm px-4 py-1.5 flex items-center gap-1">
+          <SkipForward className="h-3 w-3" /> Skip
+        </button>
+      </div>
+    </div>
+  );
 }
 
 // ============================================================================
@@ -55,38 +296,19 @@ function ConfidenceBadge({ value }: { value: number }) {
 export function DiaryScanPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const feedEndRef = useRef<HTMLDivElement>(null);
+
   const [workspaceId, setWorkspaceId] = useState('');
-  const [step, setStep] = useState<Step>('upload');
+  const [mode, setMode] = useState<PageMode>('upload');
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
-  const [scanId, setScanId] = useState('');
-  const [extractionResult, setExtractionResult] = useState<ExtractionResult | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [scanId, setScanId] = useState<string | null>(null);
+  const [feed, setFeed] = useState<FeedItem[]>([]);
+  const [decisions, setDecisions] = useState<ScanDecision[]>([]);
+  const [completeSummary, setCompleteSummary] = useState<ScanCompletePayload['summary'] | null>(null);
+  const [autoCreatedSummary, setAutoCreatedSummary] = useState<ScanDecisionsNeededPayload['autoCreatedSummary'] | null>(null);
 
-  // Review form state
-  const [activity, setActivity] = useState<any>({});
-  const [contacts, setContacts] = useState<Array<any>>([]);
-  const [investments, setInvestments] = useState<Array<any>>([]);
-  const [serviceTasks, setServiceTasks] = useState<Array<any>>([]);
-  const [deals, setDeals] = useState<Array<any>>([]);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [rawTranscription, setRawTranscription] = useState('');
-
-  // Section toggles
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    transcription: false, activity: true, contacts: true, investments: true, tasks: true, deals: true,
-  });
-
-  // Matched candidates from backend
-  const [contactCandidates, setContactCandidates] = useState<Array<MatchCandidate[]>>([]);
-  const [productCandidates, setProductCandidates] = useState<Array<{ extracted: string; candidates: ProductMatchCandidate[] }>>([]);
-
-  // Include/exclude toggles
-  const [includeContacts, setIncludeContacts] = useState<boolean[]>([]);
-  const [includeInvestments, setIncludeInvestments] = useState<boolean[]>([]);
-  const [includeTasks, setIncludeTasks] = useState<boolean[]>([]);
-  const [includeDeals, setIncludeDeals] = useState<boolean[]>([]);
-
+  // Load workspace
   useEffect(() => {
     (async () => {
       try {
@@ -97,9 +319,157 @@ export function DiaryScanPage() {
     })();
   }, []);
 
-  const toggleSection = (key: string) => {
-    setExpandedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  // Auto-scroll feed
+  useEffect(() => {
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [feed]);
+
+  // Add to feed helper
+  const addFeed = useCallback((item: Omit<FeedItem, 'id' | 'timestamp'>) => {
+    setFeed((prev) => [...prev, { ...item, id: crypto.randomUUID(), timestamp: Date.now() }]);
+  }, []);
+
+  // Replace last spinner item with check
+  const completeLastSpinner = useCallback(() => {
+    setFeed((prev) => {
+      const copy = [...prev];
+      for (let i = copy.length - 1; i >= 0; i--) {
+        if (copy[i].icon === 'spinner') {
+          copy[i] = { ...copy[i], icon: 'check' };
+          break;
+        }
+      }
+      return copy;
+    });
+  }, []);
+
+  // Stage messages mapping
+  const stageMessages: Record<string, string> = {
+    extracting: 'Reading your handwritten notes...',
+    matching: 'Matching contacts & products in your CRM...',
+    creating_contacts: 'Creating contacts...',
+    creating_activity: 'Creating activity record...',
+    creating_investments: 'Processing investments...',
+    creating_tasks: 'Setting up service tasks...',
+    creating_deals: 'Creating deals...',
   };
+
+  // Socket.io realtime handlers
+  const onAgentStatus = useCallback((data: ScanAgentStatusPayload) => {
+    completeLastSpinner();
+
+    if (data.stage === 'complete' || data.stage === 'error') return;
+
+    addFeed({
+      type: 'status',
+      icon: 'spinner',
+      text: stageMessages[data.stage] || data.message,
+      detail: data.message !== stageMessages[data.stage] ? data.message : undefined,
+    });
+  }, [addFeed, completeLastSpinner]);
+
+  const onEntityCreated = useCallback((data: ScanEntityCreatedPayload) => {
+    const typeLabels: Record<string, string> = {
+      contact: 'Contact',
+      activity: 'Activity',
+      investment: 'Investment',
+      serviceTask: 'Task',
+      deal: 'Deal',
+    };
+    addFeed({
+      type: 'entity',
+      icon: 'sparkle',
+      text: `Created ${typeLabels[data.entityType] || data.entityType}: ${data.entity.label}`,
+      detail: data.entity.detail,
+    });
+  }, [addFeed]);
+
+  const onDecisionsNeeded = useCallback((data: ScanDecisionsNeededPayload) => {
+    completeLastSpinner();
+    setAutoCreatedSummary(data.autoCreatedSummary);
+
+    // Load decisions
+    const scanDecisions: ScanDecision[] = data.decisions.map((d) => ({
+      id: d.id,
+      entityType: d.entityType,
+      entityIndex: 0,
+      reason: d.reason,
+      options: d.options,
+      extractedData: d.extractedData,
+      resolution: null,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    }));
+    setDecisions(scanDecisions);
+
+    addFeed({
+      type: 'decision',
+      icon: 'warn',
+      text: `Need your help with ${data.decisions.length} item${data.decisions.length > 1 ? 's' : ''}`,
+    });
+
+    setMode('decisions');
+  }, [addFeed, completeLastSpinner]);
+
+  const onComplete = useCallback((data: ScanCompletePayload) => {
+    completeLastSpinner();
+    setCompleteSummary(data.summary);
+
+    const parts: string[] = [];
+    const b = data.summary.breakdown;
+    if (b.contacts) parts.push(`${b.contacts} contact${b.contacts > 1 ? 's' : ''}`);
+    if (b.activities) parts.push(`${b.activities} activity`);
+    if (b.investments) parts.push(`${b.investments} investment${b.investments > 1 ? 's' : ''}`);
+    if (b.serviceTasks) parts.push(`${b.serviceTasks} task${b.serviceTasks > 1 ? 's' : ''}`);
+    if (b.deals) parts.push(`${b.deals} deal${b.deals > 1 ? 's' : ''}`);
+
+    addFeed({
+      type: 'complete',
+      icon: 'check',
+      text: `All done! Created ${parts.join(', ')}`,
+    });
+
+    setMode('done');
+  }, [addFeed, completeLastSpinner]);
+
+  useScanRealtime({
+    scanId,
+    enabled: mode === 'processing' || mode === 'decisions',
+    onAgentStatus,
+    onEntityCreated,
+    onDecisionsNeeded,
+    onComplete,
+  });
+
+  // Recover state on mount if we have a scanId in URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sid = params.get('scanId');
+    if (!sid) return;
+
+    setScanId(sid);
+    (async () => {
+      try {
+        const res = await diaryScanApi.get(sid);
+        const scan = res.data;
+        if (!scan) return;
+
+        if (scan.status === 'PROCESSING' || scan.status === 'EXTRACTING') {
+          setMode('processing');
+          addFeed({ type: 'status', icon: 'spinner', text: 'Reconnecting to pipeline...' });
+        } else if (scan.status === 'PENDING') {
+          const decRes = await diaryScanApi.getDecisions(sid);
+          setDecisions(decRes.data || []);
+          setMode('decisions');
+          addFeed({ type: 'status', icon: 'check', text: 'Pipeline complete — decisions pending' });
+        } else if (scan.status === 'CONFIRMED') {
+          setMode('done');
+          addFeed({ type: 'complete', icon: 'check', text: 'Scan complete!' });
+        }
+      } catch { /* ignore */ }
+    })();
+  }, [addFeed]);
 
   // ============================================================================
   // FILE HANDLING
@@ -108,25 +478,12 @@ export function DiaryScanPage() {
   const addFiles = (files: FileList | File[]) => {
     const newFiles: File[] = [];
     const newPreviews: string[] = [];
-    const fileArray = Array.from(files);
-
-    for (const file of fileArray) {
-      if (file.size > 15 * 1024 * 1024) {
-        toast.error(`${file.name} exceeds 15MB limit`);
-        continue;
-      }
-      if (selectedFiles.length + newFiles.length >= 10) {
-        toast.error('Maximum 10 files per scan');
-        break;
-      }
+    for (const file of Array.from(files)) {
+      if (file.size > 15 * 1024 * 1024) { toast.error(`${file.name} exceeds 15MB limit`); continue; }
+      if (selectedFiles.length + newFiles.length >= 10) { toast.error('Maximum 10 files per scan'); break; }
       newFiles.push(file);
-      if (file.type.startsWith('image/')) {
-        newPreviews.push(URL.createObjectURL(file));
-      } else {
-        newPreviews.push(''); // no preview for PDFs/docs
-      }
+      newPreviews.push(file.type.startsWith('image/') ? URL.createObjectURL(file) : '');
     }
-
     setSelectedFiles((prev) => [...prev, ...newFiles]);
     setPreviewUrls((prev) => [...prev, ...newPreviews]);
   };
@@ -143,200 +500,92 @@ export function DiaryScanPage() {
 
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) addFiles(e.target.files);
-    e.target.value = ''; // reset so same file can be re-selected
+    e.target.value = '';
   };
 
   // ============================================================================
-  // SCAN PROCESS
+  // SCAN — Upload + Trigger Pipeline
   // ============================================================================
 
   const handleScan = async () => {
     if (selectedFiles.length === 0 || !workspaceId) return;
-    setStep('processing');
+
+    setMode('processing');
+    setFeed([]);
+    setDecisions([]);
+    setCompleteSummary(null);
+
+    addFeed({ type: 'status', icon: 'spinner', text: 'Uploading files...' });
 
     try {
-      // 1. Upload all files
       const uploadRes = await diaryScanApi.upload(workspaceId, selectedFiles);
       const scan = uploadRes.data!;
       setScanId(scan.id);
 
-      // 2. Extract
-      const extractRes = await diaryScanApi.extract(scan.id, workspaceId);
-      const result = extractRes.data!;
-      setExtractionResult(result);
+      completeLastSpinner();
+      addFeed({ type: 'status', icon: 'check', text: `Uploaded ${selectedFiles.length} file${selectedFiles.length > 1 ? 's' : ''}` });
+      addFeed({ type: 'status', icon: 'spinner', text: 'Starting AI agents...' });
 
-      // 3. Populate review form
-      const ext = result.extraction;
-      setRawTranscription(ext.rawTranscription || '');
-      setWarnings(ext.warnings || []);
+      // Fire-and-forget — triggers the async pipeline
+      await diaryScanApi.process(scan.id, workspaceId);
 
-      setActivity({
-        type: ext.activity?.type || 'MEETING',
-        subject: ext.activity?.subject || '',
-        description: ext.activity?.description || '',
-        date: ext.activity?.date || new Date().toISOString().split('T')[0],
-        channel: ext.activity?.channel || 'F2F',
-        duration: ext.activity?.duration || '',
-        outcome: ext.activity?.outcome || '',
-        confidence: ext.activity?.confidence || 0,
-      });
+      completeLastSpinner();
+      addFeed({ type: 'status', icon: 'check', text: 'Agent pipeline started' });
+      addFeed({ type: 'status', icon: 'spinner', text: 'Reading your handwritten notes...' });
 
-      const extractedContacts = (ext.contacts || []).map((c: ExtractedContact) => ({
-        existingContactId: '',
-        firstName: c.firstName || '',
-        lastName: c.lastName || '',
-        email: c.email || '',
-        phone: c.phone || '',
-        type: c.type || 'CLIENT',
-        notes: c.notes || '',
-        confidence: c.confidence || 0,
-      }));
-      setContacts(extractedContacts);
-      setIncludeContacts(extractedContacts.map(() => true));
-      setContactCandidates(result.matchedContacts.map((mc) => mc.candidates));
-
-      const extractedInvestments = (ext.investments || []).map((inv: ExtractedInvestment, i: number) => {
-        const matchedProduct = result.matchedProducts.find((mp) => mp.extracted === inv.productName);
-        return {
-          contactIndex: 0,
-          productId: matchedProduct?.candidates[0]?.id || '',
-          amount: inv.amount || 0,
-          amountRaw: inv.amountRaw || '',
-          purchaseDate: inv.date || new Date().toISOString().split('T')[0],
-          notes: inv.notes || '',
-          confidence: inv.confidence || 0,
-        };
-      });
-      setInvestments(extractedInvestments);
-      setIncludeInvestments(extractedInvestments.map(() => true));
-      setProductCandidates(result.matchedProducts);
-
-      const extractedTasks = (ext.serviceTasks || []).map((t: ExtractedServiceTask) => ({
-        contactIndex: 0,
-        title: t.title || '',
-        type: t.type || 'GENERAL',
-        priority: t.priority || 'MEDIUM',
-        dueDate: t.dueDate || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-        description: t.description || '',
-        confidence: t.confidence || 0,
-      }));
-      setServiceTasks(extractedTasks);
-      setIncludeTasks(extractedTasks.map(() => true));
-
-      const extractedDeals = (ext.deals || []).map((d: ExtractedDeal) => ({
-        name: d.name || '',
-        type: d.type || 'INVESTMENT',
-        value: d.value || '',
-        valueRaw: d.valueRaw || '',
-        stage: d.stage || 'SOURCING',
-        confidence: d.confidence || 0,
-      }));
-      setDeals(extractedDeals);
-      setIncludeDeals(extractedDeals.map(() => true));
-
-      setStep('review');
+      // Update URL so refresh can recover state
+      window.history.replaceState(null, '', `?scanId=${scan.id}`);
     } catch (error: any) {
-      toast.error(error?.response?.data?.message || error?.message || 'Scan failed');
-      setStep('upload');
+      completeLastSpinner();
+      addFeed({ type: 'error', icon: 'error', text: error?.response?.data?.message || error?.message || 'Scan failed' });
+      toast.error('Scan failed');
     }
   };
 
   // ============================================================================
-  // CONFIRM
+  // DECISION RESOLUTION
   // ============================================================================
 
-  const getIncludedCounts = () => ({
-    contacts: contacts.filter((_, i) => includeContacts[i]).length,
-    investments: investments.filter((_, i) => includeInvestments[i]).length,
-    tasks: serviceTasks.filter((_, i) => includeTasks[i]).length,
-    deals: deals.filter((_, i) => includeDeals[i]).length,
-  });
+  const handleDecisionResolved = (decisionId: string) => {
+    setDecisions((prev) => prev.filter((d) => d.id !== decisionId));
+    addFeed({ type: 'status', icon: 'check', text: 'Decision resolved' });
+  };
 
-  const handleConfirm = async () => {
-    setConfirming(true);
-    try {
-      const included = getIncludedCounts();
-      const payload = {
-        workspaceId,
-        activity: {
-          type: activity.type,
-          subject: activity.subject,
-          description: activity.description || null,
-          date: activity.date || null,
-          channel: activity.channel || null,
-          duration: activity.duration ? Number(activity.duration) : null,
-          outcome: activity.outcome || null,
-        },
-        contacts: contacts
-          .filter((_, i) => includeContacts[i])
-          .map((c) => ({
-            existingContactId: c.existingContactId || undefined,
-            firstName: c.firstName,
-            lastName: c.lastName,
-            email: c.email || undefined,
-            phone: c.phone || undefined,
-            type: c.type,
-            notes: c.notes || undefined,
-          })),
-        investments: investments
-          .filter((_, i) => includeInvestments[i])
-          .map((inv) => ({
-            contactIndex: inv.contactIndex,
-            productId: inv.productId || undefined,
-            amount: Number(inv.amount),
-            purchaseDate: inv.purchaseDate,
-            notes: inv.notes || undefined,
-          })),
-        serviceTasks: serviceTasks
-          .filter((_, i) => includeTasks[i])
-          .map((t) => ({
-            contactIndex: t.contactIndex,
-            title: t.title,
-            type: t.type,
-            priority: t.priority,
-            dueDate: t.dueDate,
-            description: t.description || undefined,
-          })),
-        deals: deals
-          .filter((_, i) => includeDeals[i])
-          .map((d) => ({
-            name: d.name,
-            type: d.type,
-            value: d.value ? Number(d.value) : undefined,
-            stage: d.stage,
-          })),
-      };
-
-      const res = await diaryScanApi.confirm(scanId, payload);
-      const result = res.data!;
-
-      const parts = [];
-      if (result.contactIds.length) parts.push(`${result.contactIds.length} contact(s)`);
-      parts.push('1 activity');
-      if (result.investmentIds.length) parts.push(`${result.investmentIds.length} investment(s)`);
-      if (result.serviceTaskIds.length) parts.push(`${result.serviceTaskIds.length} task(s)`);
-      if (result.dealIds.length) parts.push(`${result.dealIds.length} deal(s)`);
-
-      toast.success(`Created: ${parts.join(', ')}`);
-      navigate('/crm/worklog');
-    } catch (error: any) {
-      toast.error(error?.response?.data?.message || 'Failed to create records');
-    } finally {
-      setConfirming(false);
+  // Check if all decisions are resolved
+  useEffect(() => {
+    if (mode === 'decisions' && decisions.length === 0 && autoCreatedSummary) {
+      // All decisions resolved — the backend will emit scan:complete via socket
+      addFeed({ type: 'status', icon: 'spinner', text: 'Finalizing...' });
     }
+  }, [decisions, mode, autoCreatedSummary, addFeed]);
+
+  // ============================================================================
+  // RESET
+  // ============================================================================
+
+  const handleReset = () => {
+    setMode('upload');
+    setScanId(null);
+    setSelectedFiles([]);
+    setPreviewUrls([]);
+    setFeed([]);
+    setDecisions([]);
+    setCompleteSummary(null);
+    setAutoCreatedSummary(null);
+    window.history.replaceState(null, '', window.location.pathname);
   };
 
   // ============================================================================
-  // RENDER: UPLOAD STEP
+  // RENDER: UPLOAD
   // ============================================================================
 
   const getFileIcon = (file: File) => {
     if (file.type === 'application/pdf') return '📄';
     if (file.name.endsWith('.doc') || file.name.endsWith('.docx')) return '📝';
-    return null; // images show thumbnail
+    return null;
   };
 
-  const renderUploadStep = () => (
+  const renderUpload = () => (
     <div className="space-y-6">
       <div
         onDrop={handleDrop}
@@ -358,7 +607,6 @@ export function DiaryScanPage() {
         )}
       </div>
 
-      {/* File previews */}
       {selectedFiles.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
           {selectedFiles.map((file, i) => (
@@ -381,14 +629,7 @@ export function DiaryScanPage() {
         </div>
       )}
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,.pdf,.doc,.docx"
-        multiple
-        onChange={handleFileInput}
-        className="hidden"
-      />
+      <input ref={fileInputRef} type="file" accept="image/*,.pdf,.doc,.docx" multiple onChange={handleFileInput} className="hidden" />
 
       <div className="flex gap-3">
         <button
@@ -398,7 +639,6 @@ export function DiaryScanPage() {
               fileInputRef.current.setAttribute('capture', 'environment');
               fileInputRef.current.setAttribute('accept', 'image/*');
               fileInputRef.current.click();
-              // Restore after click
               setTimeout(() => {
                 if (fileInputRef.current) {
                   fileInputRef.current.setAttribute('multiple', '');
@@ -417,429 +657,118 @@ export function DiaryScanPage() {
           disabled={selectedFiles.length === 0 || !workspaceId}
           className="btn-primary flex items-center gap-2 flex-1 justify-center"
         >
-          <FileText className="h-4 w-4" /> Scan {selectedFiles.length > 1 ? `${selectedFiles.length} Files` : 'Notes'}
+          <Sparkles className="h-4 w-4" /> Scan {selectedFiles.length > 1 ? `${selectedFiles.length} Files` : 'Notes'}
         </button>
       </div>
     </div>
   );
 
   // ============================================================================
-  // RENDER: PROCESSING STEP
+  // RENDER: AGENT FEED
   // ============================================================================
 
-  const renderProcessingStep = () => (
-    <div className="text-center py-16 space-y-6">
+  const renderFeed = () => (
+    <div className="space-y-4">
+      {/* File thumbnails */}
       {previewUrls.length > 0 && (
-        <div className="flex gap-2 justify-center flex-wrap">
+        <div className="flex gap-2 flex-wrap">
           {previewUrls.slice(0, 4).map((url, i) => url ? (
-            <img key={i} src={url} alt={`File ${i + 1}`} className="h-24 rounded-lg shadow opacity-75" />
+            <img key={i} src={url} alt={`File ${i + 1}`} className="h-16 rounded-lg shadow opacity-75" />
           ) : (
-            <div key={i} className="h-24 w-20 bg-gray-100 rounded-lg flex items-center justify-center text-2xl opacity-75">
+            <div key={i} className="h-16 w-14 bg-gray-100 rounded-lg flex items-center justify-center text-lg opacity-75">
               {selectedFiles[i]?.name.endsWith('.pdf') ? '📄' : '📝'}
             </div>
           ))}
-          {selectedFiles.length > 4 && <div className="h-24 w-20 bg-gray-100 rounded-lg flex items-center justify-center text-sm text-gray-500">+{selectedFiles.length - 4}</div>}
+          {selectedFiles.length > 4 && (
+            <div className="h-16 w-14 bg-gray-100 rounded-lg flex items-center justify-center text-xs text-gray-500">
+              +{selectedFiles.length - 4}
+            </div>
+          )}
         </div>
       )}
-      <Loader2 className="h-10 w-10 animate-spin text-blue-600 mx-auto" />
-      <div>
-        <p className="text-lg font-medium text-gray-900">Analyzing {selectedFiles.length > 1 ? `${selectedFiles.length} files` : 'your notes'}...</p>
-        <p className="text-sm text-gray-500 mt-1">This may take 10-30 seconds. AI is reading your diary pages.</p>
+
+      {/* Feed items */}
+      <div className="bg-white rounded-xl border border-gray-200 p-4 min-h-[200px] max-h-[400px] overflow-y-auto">
+        <div className="space-y-1">
+          {feed.map((item) => (
+            <FeedItemRow key={item.id} item={item} />
+          ))}
+          <div ref={feedEndRef} />
+        </div>
       </div>
     </div>
   );
 
   // ============================================================================
-  // RENDER: REVIEW STEP
+  // RENDER: DECISIONS
   // ============================================================================
 
-  const renderSectionHeader = (key: string, title: string, count: number, icon: React.ReactNode) => (
-    <button
-      onClick={() => toggleSection(key)}
-      className="flex items-center justify-between w-full p-4 text-left hover:bg-gray-50 transition-colors"
-    >
-      <div className="flex items-center gap-3">
-        {icon}
-        <span className="font-semibold text-gray-900">{title}</span>
-        {count > 0 && <span className="px-2 py-0.5 text-xs bg-blue-100 text-blue-700 rounded-full">{count}</span>}
-      </div>
-      {expandedSections[key] ? <ChevronUp className="h-4 w-4 text-gray-400" /> : <ChevronDown className="h-4 w-4 text-gray-400" />}
-    </button>
-  );
-
-  const renderReviewStep = () => (
+  const renderDecisions = () => (
     <div className="space-y-4">
-      {/* Warnings */}
-      {warnings.length > 0 && (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="h-5 w-5 text-yellow-600 mt-0.5 shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-yellow-800">AI Notes</p>
-              <ul className="mt-1 text-sm text-yellow-700 list-disc pl-4">
-                {warnings.map((w, i) => <li key={i}>{w}</li>)}
-              </ul>
-            </div>
+      {renderFeed()}
+
+      {autoCreatedSummary && (
+        <div className="bg-green-50 border border-green-200 rounded-xl p-4">
+          <p className="text-sm font-medium text-green-800">Auto-created by AI agents:</p>
+          <div className="flex flex-wrap gap-3 mt-2 text-xs text-green-700">
+            {autoCreatedSummary.contacts > 0 && <span>{autoCreatedSummary.contacts} contact{autoCreatedSummary.contacts > 1 ? 's' : ''}</span>}
+            {autoCreatedSummary.activities > 0 && <span>{autoCreatedSummary.activities} activity</span>}
+            {autoCreatedSummary.investments > 0 && <span>{autoCreatedSummary.investments} investment{autoCreatedSummary.investments > 1 ? 's' : ''}</span>}
+            {autoCreatedSummary.serviceTasks > 0 && <span>{autoCreatedSummary.serviceTasks} task{autoCreatedSummary.serviceTasks > 1 ? 's' : ''}</span>}
+            {autoCreatedSummary.deals > 0 && <span>{autoCreatedSummary.deals} deal{autoCreatedSummary.deals > 1 ? 's' : ''}</span>}
           </div>
         </div>
       )}
 
-      {/* Raw Transcription */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('transcription', 'Raw Transcription', 0, <FileText className="h-4 w-4 text-gray-500" />)}
-        {expandedSections.transcription && (
-          <div className="px-4 pb-4">
-            <textarea
-              readOnly
-              value={rawTranscription}
-              className="input min-h-[100px] resize-none bg-gray-50 text-sm"
+      {decisions.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-gray-700">
+            Decisions needed ({decisions.length})
+          </h3>
+          {decisions.map((d) => (
+            <DecisionCard
+              key={d.id}
+              decision={d}
+              scanId={scanId!}
+              onResolved={handleDecisionResolved}
             />
-          </div>
-        )}
-      </div>
-
-      {/* Activity */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('activity', 'Activity', 1, <CheckCircle className="h-4 w-4 text-blue-500" />)}
-        {expandedSections.activity && (
-          <div className="px-4 pb-4 space-y-3">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-xs text-gray-500">Confidence:</span>
-              <ConfidenceBadge value={activity.confidence} />
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="label">Type</label>
-                <select className="input" value={activity.type} onChange={(e) => setActivity({ ...activity, type: e.target.value })}>
-                  {ACTIVITY_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="label">Channel</label>
-                <select className="input" value={activity.channel} onChange={(e) => setActivity({ ...activity, channel: e.target.value })}>
-                  {CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="label">Date</label>
-                <input className="input" type="date" value={activity.date} onChange={(e) => setActivity({ ...activity, date: e.target.value })} />
-              </div>
-            </div>
-            <div>
-              <label className="label">Subject</label>
-              <input className="input" value={activity.subject} onChange={(e) => setActivity({ ...activity, subject: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Description</label>
-              <textarea className="input min-h-[60px] resize-none" value={activity.description} onChange={(e) => setActivity({ ...activity, description: e.target.value })} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label">Duration (min)</label>
-                <input className="input" type="number" value={activity.duration} onChange={(e) => setActivity({ ...activity, duration: e.target.value })} />
-              </div>
-              <div>
-                <label className="label">Outcome</label>
-                <input className="input" value={activity.outcome} onChange={(e) => setActivity({ ...activity, outcome: e.target.value })} />
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Contacts */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('contacts', 'Contacts', contacts.length, <span className="text-purple-500 font-bold text-sm">C</span>)}
-        {expandedSections.contacts && (
-          <div className="px-4 pb-4 space-y-3">
-            {contacts.map((c, i) => (
-              <div key={i} className={`p-3 border rounded-lg ${includeContacts[i] ? 'border-gray-200' : 'border-gray-100 opacity-50'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={includeContacts[i]}
-                      onChange={(e) => {
-                        const next = [...includeContacts];
-                        next[i] = e.target.checked;
-                        setIncludeContacts(next);
-                      }}
-                      className="rounded"
-                    />
-                    <span className="text-sm font-medium">Contact {i + 1}</span>
-                    <ConfidenceBadge value={c.confidence} />
-                  </div>
-                  <button onClick={() => {
-                    setContacts(contacts.filter((_, j) => j !== i));
-                    setIncludeContacts(includeContacts.filter((_, j) => j !== i));
-                    setContactCandidates(contactCandidates.filter((_, j) => j !== i));
-                  }} className="p-1 text-gray-400 hover:text-red-500">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {contactCandidates[i]?.length > 0 && (
-                  <div className="mb-2">
-                    <label className="label">Match existing contact</label>
-                    <select
-                      className="input"
-                      value={c.existingContactId}
-                      onChange={(e) => {
-                        const next = [...contacts];
-                        next[i] = { ...next[i], existingContactId: e.target.value };
-                        setContacts(next);
-                      }}
-                    >
-                      <option value="">Create new contact</option>
-                      {contactCandidates[i].map((cand) => (
-                        <option key={cand.id} value={cand.id}>
-                          {cand.firstName} {cand.lastName} {cand.email ? `(${cand.email})` : ''} — {Math.round(cand.score * 100)}% match
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {!c.existingContactId && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="label">First Name</label>
-                      <input className="input" value={c.firstName} onChange={(e) => { const next = [...contacts]; next[i] = { ...next[i], firstName: e.target.value }; setContacts(next); }} />
-                    </div>
-                    <div>
-                      <label className="label">Last Name</label>
-                      <input className="input" value={c.lastName} onChange={(e) => { const next = [...contacts]; next[i] = { ...next[i], lastName: e.target.value }; setContacts(next); }} />
-                    </div>
-                    <div>
-                      <label className="label">Email</label>
-                      <input className="input" value={c.email} onChange={(e) => { const next = [...contacts]; next[i] = { ...next[i], email: e.target.value }; setContacts(next); }} />
-                    </div>
-                    <div>
-                      <label className="label">Phone</label>
-                      <input className="input" value={c.phone} onChange={(e) => { const next = [...contacts]; next[i] = { ...next[i], phone: e.target.value }; setContacts(next); }} />
-                    </div>
-                    <div>
-                      <label className="label">Type</label>
-                      <select className="input" value={c.type} onChange={(e) => { const next = [...contacts]; next[i] = { ...next[i], type: e.target.value }; setContacts(next); }}>
-                        {CONTACT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-            {contacts.length === 0 && <p className="text-sm text-gray-500 text-center py-2">No contacts extracted</p>}
-          </div>
-        )}
-      </div>
-
-      {/* Investments */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('investments', 'Investments', investments.length, <span className="text-green-600 font-bold text-sm">₹</span>)}
-        {expandedSections.investments && (
-          <div className="px-4 pb-4 space-y-3">
-            {investments.map((inv, i) => (
-              <div key={i} className={`p-3 border rounded-lg ${includeInvestments[i] ? 'border-gray-200' : 'border-gray-100 opacity-50'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <input type="checkbox" checked={includeInvestments[i]} onChange={(e) => { const next = [...includeInvestments]; next[i] = e.target.checked; setIncludeInvestments(next); }} className="rounded" />
-                    <span className="text-sm font-medium">Investment {i + 1}</span>
-                    <ConfidenceBadge value={inv.confidence} />
-                    {inv.amountRaw && <span className="text-xs text-gray-400">(raw: {inv.amountRaw})</span>}
-                  </div>
-                  <button onClick={() => { setInvestments(investments.filter((_, j) => j !== i)); setIncludeInvestments(includeInvestments.filter((_, j) => j !== i)); }} className="p-1 text-gray-400 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="label">Amount (INR)</label>
-                    <input className="input" type="number" value={inv.amount} onChange={(e) => { const next = [...investments]; next[i] = { ...next[i], amount: e.target.value }; setInvestments(next); }} />
-                  </div>
-                  <div>
-                    <label className="label">Purchase Date</label>
-                    <input className="input" type="date" value={inv.purchaseDate} onChange={(e) => { const next = [...investments]; next[i] = { ...next[i], purchaseDate: e.target.value }; setInvestments(next); }} />
-                  </div>
-                  <div>
-                    <label className="label">Product</label>
-                    <select className="input" value={inv.productId} onChange={(e) => { const next = [...investments]; next[i] = { ...next[i], productId: e.target.value }; setInvestments(next); }}>
-                      <option value="">Select product...</option>
-                      {productCandidates.map((pc) => pc.candidates.map((p) => (
-                        <option key={p.id} value={p.id}>{p.name} ({p.category})</option>
-                      ))).flat()}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Linked Contact</label>
-                    <select className="input" value={inv.contactIndex} onChange={(e) => { const next = [...investments]; next[i] = { ...next[i], contactIndex: Number(e.target.value) }; setInvestments(next); }}>
-                      {contacts.map((c, ci) => <option key={ci} value={ci}>{c.firstName} {c.lastName}</option>)}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            ))}
-            {investments.length === 0 && <p className="text-sm text-gray-500 text-center py-2">No investments extracted</p>}
-          </div>
-        )}
-      </div>
-
-      {/* Service Tasks */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('tasks', 'Service Tasks', serviceTasks.length, <CheckCircle className="h-4 w-4 text-orange-500" />)}
-        {expandedSections.tasks && (
-          <div className="px-4 pb-4 space-y-3">
-            {serviceTasks.map((t, i) => (
-              <div key={i} className={`p-3 border rounded-lg ${includeTasks[i] ? 'border-gray-200' : 'border-gray-100 opacity-50'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <input type="checkbox" checked={includeTasks[i]} onChange={(e) => { const next = [...includeTasks]; next[i] = e.target.checked; setIncludeTasks(next); }} className="rounded" />
-                    <span className="text-sm font-medium">Task {i + 1}</span>
-                    <ConfidenceBadge value={t.confidence} />
-                  </div>
-                  <button onClick={() => { setServiceTasks(serviceTasks.filter((_, j) => j !== i)); setIncludeTasks(includeTasks.filter((_, j) => j !== i)); }} className="p-1 text-gray-400 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="col-span-2">
-                    <label className="label">Title</label>
-                    <input className="input" value={t.title} onChange={(e) => { const next = [...serviceTasks]; next[i] = { ...next[i], title: e.target.value }; setServiceTasks(next); }} />
-                  </div>
-                  <div>
-                    <label className="label">Type</label>
-                    <select className="input" value={t.type} onChange={(e) => { const next = [...serviceTasks]; next[i] = { ...next[i], type: e.target.value }; setServiceTasks(next); }}>
-                      {TASK_TYPES.map((tt) => <option key={tt} value={tt}>{typeLabels[tt]}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Priority</label>
-                    <select className="input" value={t.priority} onChange={(e) => { const next = [...serviceTasks]; next[i] = { ...next[i], priority: e.target.value }; setServiceTasks(next); }}>
-                      {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Due Date</label>
-                    <input className="input" type="date" value={t.dueDate} onChange={(e) => { const next = [...serviceTasks]; next[i] = { ...next[i], dueDate: e.target.value }; setServiceTasks(next); }} />
-                  </div>
-                  <div>
-                    <label className="label">Linked Contact</label>
-                    <select className="input" value={t.contactIndex} onChange={(e) => { const next = [...serviceTasks]; next[i] = { ...next[i], contactIndex: Number(e.target.value) }; setServiceTasks(next); }}>
-                      {contacts.map((c, ci) => <option key={ci} value={ci}>{c.firstName} {c.lastName}</option>)}
-                    </select>
-                  </div>
-                </div>
-              </div>
-            ))}
-            {serviceTasks.length === 0 && <p className="text-sm text-gray-500 text-center py-2">No tasks extracted</p>}
-          </div>
-        )}
-      </div>
-
-      {/* Deals */}
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {renderSectionHeader('deals', 'Deals', deals.length, <span className="text-indigo-600 font-bold text-sm">D</span>)}
-        {expandedSections.deals && (
-          <div className="px-4 pb-4 space-y-3">
-            {deals.map((d, i) => (
-              <div key={i} className={`p-3 border rounded-lg ${includeDeals[i] ? 'border-gray-200' : 'border-gray-100 opacity-50'}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <input type="checkbox" checked={includeDeals[i]} onChange={(e) => { const next = [...includeDeals]; next[i] = e.target.checked; setIncludeDeals(next); }} className="rounded" />
-                    <span className="text-sm font-medium">Deal {i + 1}</span>
-                    <ConfidenceBadge value={d.confidence} />
-                    {d.valueRaw && <span className="text-xs text-gray-400">(raw: {d.valueRaw})</span>}
-                  </div>
-                  <button onClick={() => { setDeals(deals.filter((_, j) => j !== i)); setIncludeDeals(includeDeals.filter((_, j) => j !== i)); }} className="p-1 text-gray-400 hover:text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="col-span-2">
-                    <label className="label">Name</label>
-                    <input className="input" value={d.name} onChange={(e) => { const next = [...deals]; next[i] = { ...next[i], name: e.target.value }; setDeals(next); }} />
-                  </div>
-                  <div>
-                    <label className="label">Type</label>
-                    <select className="input" value={d.type} onChange={(e) => { const next = [...deals]; next[i] = { ...next[i], type: e.target.value }; setDeals(next); }}>
-                      {DEAL_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Stage</label>
-                    <select className="input" value={d.stage} onChange={(e) => { const next = [...deals]; next[i] = { ...next[i], stage: e.target.value }; setDeals(next); }}>
-                      {DEAL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Value (INR)</label>
-                    <input className="input" type="number" value={d.value} onChange={(e) => { const next = [...deals]; next[i] = { ...next[i], value: e.target.value }; setDeals(next); }} />
-                  </div>
-                </div>
-              </div>
-            ))}
-            {deals.length === 0 && <p className="text-sm text-gray-500 text-center py-2">No deals extracted</p>}
-          </div>
-        )}
-      </div>
-
-      {/* Action buttons */}
-      <div className="flex gap-3">
-        <button onClick={() => { setStep('upload'); setSelectedFiles([]); setPreviewUrls([]); }} className="btn-secondary flex items-center gap-2">
-          <ArrowLeft className="h-4 w-4" /> Re-scan
-        </button>
-        <button onClick={() => setStep('confirm')} className="btn-primary flex items-center gap-2 flex-1 justify-center">
-          <ArrowRight className="h-4 w-4" /> Review & Confirm
-        </button>
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 
   // ============================================================================
-  // RENDER: CONFIRM STEP
+  // RENDER: DONE
   // ============================================================================
 
-  const renderConfirmStep = () => {
-    const counts = getIncludedCounts();
-    return (
-      <div className="space-y-6">
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Summary — Records to Create</h3>
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-3 bg-blue-50 rounded-lg">
-              <span className="text-sm font-medium text-blue-900">Activity</span>
-              <span className="text-sm text-blue-700">{activity.type} — {activity.subject}</span>
-            </div>
-            {counts.contacts > 0 && (
-              <div className="flex items-center justify-between p-3 bg-purple-50 rounded-lg">
-                <span className="text-sm font-medium text-purple-900">Contacts</span>
-                <span className="text-sm text-purple-700">{counts.contacts} contact(s)</span>
-              </div>
-            )}
-            {counts.investments > 0 && (
-              <div className="flex items-center justify-between p-3 bg-green-50 rounded-lg">
-                <span className="text-sm font-medium text-green-900">Investments</span>
-                <span className="text-sm text-green-700">{counts.investments} investment(s)</span>
-              </div>
-            )}
-            {counts.tasks > 0 && (
-              <div className="flex items-center justify-between p-3 bg-orange-50 rounded-lg">
-                <span className="text-sm font-medium text-orange-900">Service Tasks</span>
-                <span className="text-sm text-orange-700">{counts.tasks} task(s)</span>
-              </div>
-            )}
-            {counts.deals > 0 && (
-              <div className="flex items-center justify-between p-3 bg-indigo-50 rounded-lg">
-                <span className="text-sm font-medium text-indigo-900">Deals</span>
-                <span className="text-sm text-indigo-700">{counts.deals} deal(s)</span>
-              </div>
-            )}
-          </div>
-        </div>
+  const renderDone = () => (
+    <div className="space-y-6">
+      {renderFeed()}
 
-        <div className="flex gap-3">
-          <button onClick={() => setStep('review')} className="btn-secondary flex items-center gap-2">
-            <ArrowLeft className="h-4 w-4" /> Back to Edit
+      <div className="bg-gradient-to-br from-green-50 to-emerald-50 border border-green-200 rounded-xl p-6 text-center">
+        <Sparkles className="h-10 w-10 text-green-500 mx-auto mb-3" />
+        <h3 className="text-lg font-semibold text-green-900 mb-2">All Done!</h3>
+        {completeSummary && (
+          <div className="flex flex-wrap justify-center gap-3 text-sm text-green-700">
+            {completeSummary.breakdown.contacts > 0 && <span>{completeSummary.breakdown.contacts} contact{completeSummary.breakdown.contacts > 1 ? 's' : ''}</span>}
+            {completeSummary.breakdown.activities > 0 && <span>{completeSummary.breakdown.activities} activity</span>}
+            {completeSummary.breakdown.investments > 0 && <span>{completeSummary.breakdown.investments} investment{completeSummary.breakdown.investments > 1 ? 's' : ''}</span>}
+            {completeSummary.breakdown.serviceTasks > 0 && <span>{completeSummary.breakdown.serviceTasks} task{completeSummary.breakdown.serviceTasks > 1 ? 's' : ''}</span>}
+            {completeSummary.breakdown.deals > 0 && <span>{completeSummary.breakdown.deals} deal{completeSummary.breakdown.deals > 1 ? 's' : ''}</span>}
+          </div>
+        )}
+        <div className="flex gap-3 justify-center mt-4">
+          <button onClick={() => navigate('/crm/worklog')} className="btn-primary flex items-center gap-2">
+            <ChevronRight className="h-4 w-4" /> View Activity
           </button>
-          <button onClick={handleConfirm} disabled={confirming} className="btn-primary flex items-center gap-2 flex-1 justify-center">
-            {confirming ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
-            {confirming ? 'Creating...' : 'Confirm & Create All'}
+          <button onClick={handleReset} className="btn-secondary flex items-center gap-2">
+            <RotateCcw className="h-4 w-4" /> Scan Another
           </button>
         </div>
       </div>
-    );
-  };
+    </div>
+  );
 
   // ============================================================================
   // MAIN RENDER
@@ -850,30 +779,20 @@ export function DiaryScanPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Diary Scan</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Upload photos of handwritten notes, PDFs, or documents and let AI extract contacts, investments, tasks, and more.
+          {mode === 'upload'
+            ? 'Upload photos of handwritten notes, PDFs, or documents — AI agents will handle the rest.'
+            : mode === 'processing'
+            ? 'AI agents are working on your scan...'
+            : mode === 'decisions'
+            ? 'Almost done — just need your input on a few items.'
+            : 'Scan complete!'}
         </p>
       </div>
 
-      {/* Step indicator */}
-      <div className="flex items-center gap-2 text-sm">
-        {(['upload', 'processing', 'review', 'confirm'] as Step[]).map((s, i) => (
-          <div key={s} className="flex items-center gap-2">
-            {i > 0 && <div className="w-8 h-px bg-gray-300" />}
-            <span className={`px-3 py-1 rounded-full text-xs font-medium ${
-              step === s ? 'bg-blue-100 text-blue-700' :
-              (['upload', 'processing', 'review', 'confirm'].indexOf(step) > i) ? 'bg-green-100 text-green-700' :
-              'bg-gray-100 text-gray-500'
-            }`}>
-              {s === 'upload' ? 'Upload' : s === 'processing' ? 'Processing' : s === 'review' ? 'Review' : 'Confirm'}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {step === 'upload' && renderUploadStep()}
-      {step === 'processing' && renderProcessingStep()}
-      {step === 'review' && renderReviewStep()}
-      {step === 'confirm' && renderConfirmStep()}
+      {mode === 'upload' && renderUpload()}
+      {mode === 'processing' && renderFeed()}
+      {mode === 'decisions' && renderDecisions()}
+      {mode === 'done' && renderDone()}
     </div>
   );
 }

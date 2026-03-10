@@ -26,7 +26,11 @@ export interface ClientToServerEvents {
   // Board room management
   'board:join': (boardId: string) => void;
   'board:leave': (boardId: string) => void;
-  
+
+  // Scan room management
+  'scan:join': (scanId: string) => void;
+  'scan:leave': (scanId: string) => void;
+
   // Typing indicators (optional future feature)
   'item:typing': (data: { boardId: string; itemId: string }) => void;
   'item:stopTyping': (data: { boardId: string; itemId: string }) => void;
@@ -69,6 +73,12 @@ export interface ServerToClientEvents {
   'comment:created': (data: CommentEventPayload) => void;
   'comment:updated': (data: CommentEventPayload) => void;
   'comment:deleted': (data: { boardId: string; itemId: string; commentId: string }) => void;
+
+  // Diary Scan agent events
+  'scan:agentStatus': (data: ScanAgentStatusPayload) => void;
+  'scan:entityCreated': (data: ScanEntityCreatedPayload) => void;
+  'scan:decisionsNeeded': (data: ScanDecisionsNeededPayload) => void;
+  'scan:complete': (data: ScanCompletePayload) => void;
 }
 
 // ============================================================================
@@ -142,6 +152,66 @@ export interface CommentEventPayload {
     };
   };
   userId: string;
+}
+
+// ============================================================================
+// SCAN EVENT PAYLOADS
+// ============================================================================
+
+export type ScanAgentStage =
+  | 'extracting'
+  | 'matching'
+  | 'creating_contacts'
+  | 'creating_activity'
+  | 'creating_investments'
+  | 'creating_tasks'
+  | 'creating_deals'
+  | 'complete'
+  | 'error';
+
+export interface ScanAgentStatusPayload {
+  scanId: string;
+  stage: ScanAgentStage;
+  message: string;
+  progress: number;
+}
+
+export interface ScanEntityCreatedPayload {
+  scanId: string;
+  entityType: 'contact' | 'activity' | 'investment' | 'serviceTask' | 'deal';
+  entity: { id: string; label: string; detail?: string };
+}
+
+export interface ScanDecisionsNeededPayload {
+  scanId: string;
+  decisions: Array<{
+    id: string;
+    entityType: string;
+    reason: string;
+    options: unknown;
+    extractedData: unknown;
+  }>;
+  autoCreatedSummary: {
+    contacts: number;
+    activities: number;
+    investments: number;
+    serviceTasks: number;
+    deals: number;
+  };
+}
+
+export interface ScanCompletePayload {
+  scanId: string;
+  summary: {
+    totalCreated: number;
+    breakdown: {
+      contacts: number;
+      activities: number;
+      investments: number;
+      serviceTasks: number;
+      deals: number;
+    };
+  };
 }
 
 // ============================================================================

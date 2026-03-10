@@ -44,7 +44,7 @@ const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFil
 
 const upload = multer({
   storage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB per file
+  limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter,
 });
 
@@ -64,75 +64,47 @@ function validateBody(schema: z.ZodSchema) {
   };
 }
 
-const extractSchema = z.object({
+const processSchema = z.object({
   workspaceId: z.string().min(1, 'workspaceId is required'),
 });
 
-const confirmedContactSchema = z.object({
-  existingContactId: z.string().optional(),
-  firstName: z.string().min(1),
-  lastName: z.string(),
-  email: z.string().email().optional().nullable(),
-  phone: z.string().optional().nullable(),
-  type: z.string().optional(),
-  notes: z.string().optional().nullable(),
-});
-
-const confirmedInvestmentSchema = z.object({
-  contactIndex: z.number().int().min(0),
-  productId: z.string().optional(),
-  amount: z.number().positive(),
-  purchaseDate: z.string().optional(),
-  notes: z.string().optional().nullable(),
-});
-
-const confirmedServiceTaskSchema = z.object({
-  contactIndex: z.number().int().min(0),
-  title: z.string().min(1),
-  type: z.string().optional(),
-  priority: z.string().optional(),
-  dueDate: z.string(),
-  description: z.string().optional().nullable(),
-});
-
-const confirmedDealSchema = z.object({
-  name: z.string().min(1),
-  type: z.string(),
-  value: z.number().optional().nullable(),
-  stage: z.string().optional(),
-});
-
-const confirmScanSchema = z.object({
+const resolveDecisionSchema = z.object({
   workspaceId: z.string().min(1),
-  activity: z.object({
-    type: z.string(),
-    subject: z.string().min(1),
-    description: z.string().optional().nullable(),
-    date: z.string().optional().nullable(),
-    channel: z.string().optional().nullable(),
-    duration: z.number().optional().nullable(),
-    outcome: z.string().optional().nullable(),
-  }),
-  contacts: z.array(confirmedContactSchema),
-  investments: z.array(confirmedInvestmentSchema),
-  serviceTasks: z.array(confirmedServiceTaskSchema),
-  deals: z.array(confirmedDealSchema),
-});
+}).passthrough(); // Allow additional fields for resolution data
 
 // ============================================================================
 // ROUTES
 // ============================================================================
 
+// Multer error handler wrapper
+const handleUpload = (req: Request, res: Response, next: NextFunction) => {
+  upload.array('files', 10)(req, res, (err: any) => {
+    if (err instanceof multer.MulterError) {
+      return next(new AppError(err.message, 400));
+    }
+    if (err) {
+      return next(new AppError(err.message || 'File upload error', 400));
+    }
+    next();
+  });
+};
+
 // Upload files (up to 10 images/PDFs/docs at once)
-router.post('/workspace/:workspaceId/upload', upload.array('files', 10), controller.uploadScan);
+router.post('/workspace/:workspaceId/upload', handleUpload, controller.uploadScan);
 
-// Extract data from uploaded image (calls Claude API)
-router.post('/:scanId/extract', validateBody(extractSchema), controller.extractScan);
+// Process scan — triggers async agent pipeline, returns immediately
+router.post('/:scanId/process', validateBody(processSchema), controller.processScan);
 
-// Confirm and create entities from reviewed data
-router.post('/:scanId/confirm', validateBody(confirmScanSchema), controller.confirmScan);
+// Get pending decisions for a scan
+router.get('/:scanId/decisions', controller.getDecisions);
 
-// Get scan by ID
+// Resolve a specific decision
+router.post('/:scanId/decisions/:decisionId/resolve', validateBody(resolveDecisionSchema), controller.resolveDecisionHandler);
+
+// Skip a specific decision
+router.post('/:scanId/decisions/:decisionId/skip', controller.skipDecisionHandler);
+
+// Get scan by ID (includes decisions and auto-created summary)
 router.get('/:scanId', controller.getScan);
 
 // List scans for workspace

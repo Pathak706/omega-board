@@ -127,6 +127,17 @@ export function initializeWebSocket(httpServer: HttpServer): TypedServer {
       handleBoardLeave(socket, boardId);
     });
 
+    // Handle scan room join/leave
+    socket.on('scan:join', (scanId: string) => {
+      socket.join(`scan:${scanId}`);
+      console.log(`[WS] User ${socket.data.userId} joined scan ${scanId}`);
+    });
+
+    socket.on('scan:leave', (scanId: string) => {
+      socket.leave(`scan:${scanId}`);
+      console.log(`[WS] User ${socket.data.userId} left scan ${scanId}`);
+    });
+
     // Handle disconnect
     socket.on('disconnect', () => {
       handleDisconnect(socket);
@@ -348,4 +359,18 @@ export const boardEvents = {
   },
 };
 
-export default { initializeWebSocket, getIO, emitToBoard, emitToBoardExcept, boardEvents };
+export function emitToScan(
+  scanId: string,
+  event: keyof ServerToClientEvents,
+  data: unknown
+) {
+  if (!io) {
+    console.warn('[WS] Socket.io not initialized');
+    return;
+  }
+
+  const roomName = `scan:${scanId}`;
+  (io.to(roomName) as any).emit(event, data);
+}
+
+export default { initializeWebSocket, getIO, emitToBoard, emitToBoardExcept, emitToScan, boardEvents };
