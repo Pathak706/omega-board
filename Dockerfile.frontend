@@ -1,0 +1,21 @@
+FROM node:18-alpine AS builder
+WORKDIR /app
+COPY package*.json ./
+COPY shared/package.json shared/
+COPY frontend/package.json frontend/
+COPY backend/package.json backend/
+COPY backend/prisma/ backend/prisma/
+RUN npm ci
+COPY shared/ shared/
+COPY frontend/ frontend/
+RUN cd shared && npx tsc
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
+RUN cd frontend && npx vite build
+
+FROM node:18-alpine
+RUN npm i -g serve
+WORKDIR /app
+COPY --from=builder /app/frontend/dist ./dist
+EXPOSE 3000
+CMD ["serve", "dist", "-s", "-l", "3000"]

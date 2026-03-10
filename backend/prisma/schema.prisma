@@ -1,0 +1,1467 @@
+// ============================================================================
+// MONDAY.COM-STYLE PROJECT MANAGEMENT SCHEMA
+// ============================================================================
+// This schema supports dynamic boards with customizable columns, similar to Monday.com
+// Key design decisions:
+// - EAV (Entity-Attribute-Value) pattern for dynamic column values
+// - Soft delete support for data recovery
+// - Optimized indexes for read-heavy board queries
+// - Support for 12+ column types with extensible design
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// USER & AUTHENTICATION
+// ============================================================================
+
+// User: Core user account with profile information
+// Supports multiple workspace memberships and item assignments
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  firstName    String    @map("first_name")
+  lastName     String    @map("last_name")
+  avatarUrl    String?   @map("avatar_url")
+  timezone     String    @default("UTC")
+  isAdmin      Boolean   @default(false) @map("is_admin")
+  systemRole   SystemRole @default(VIEWER) @map("system_role")
+  azureAdId    String?   @unique @map("azure_ad_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  refreshTokens      RefreshToken[]
+  workspaces         WorkspaceMember[]
+  createdBoards      Board[]            @relation("BoardCreator")
+  createdItems       Item[]             @relation("ItemCreator")
+  assignedItems      ItemAssignee[]
+  comments           Comment[]
+  commentReactions   CommentReaction[]
+  attachments        Attachment[]
+  activityLogs       ActivityLog[]
+  migrationJobs      MigrationJob[]
+  columnPreferences  UserColumnPreference[]
+  boardViews         BoardView[]        @relation("ViewOwner")
+  boardPermissions   BoardPermission[]
+  sentInvites        Invite[]
+  dashboards         Dashboard[]        @relation("DashboardCreator")
+
+  // CRM relations
+  ownedContacts      Contact[]          @relation("ContactOwner")
+  createdContacts    Contact[]          @relation("ContactCreator")
+  ownedCompanies     Company[]          @relation("CompanyOwner")
+  createdCompanies   Company[]          @relation("CompanyCreator")
+  ownedDeals         Deal[]             @relation("DealOwner")
+  createdDeals       Deal[]             @relation("DealCreator")
+  stageChanges       DealStageHistory[] @relation("StageChangeUser")
+  createdActivities  CrmActivity[]      @relation("CrmActivityCreator")
+  assignedActivities CrmActivity[]      @relation("CrmActivityAssignee")
+  createdInvoices    Invoice[]          @relation("InvoiceCreator")
+  uploadedDocuments  Document[]         @relation("DocumentUploader")
+  employeeProfile    Employee?          @relation("EmployeeUser")
+  approvedLeaves     LeaveRequest[]     @relation("LeaveApprover")
+
+  // Wealth management relations
+  createdProducts      Product[]        @relation("ProductCreator")
+  createdInvestments   Investment[]     @relation("InvestmentCreator")
+  assignedServiceTasks ServiceTask[]    @relation("ServiceTaskAssignee")
+  createdServiceTasks  ServiceTask[]    @relation("ServiceTaskCreator")
+  diaryScans           DiaryScan[]      @relation("DiaryScanCreator")
+
+  @@index([email])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+// RefreshToken: JWT refresh tokens for session management
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// WORKSPACE & MEMBERSHIP
+// ============================================================================
+
+// Workspace: Top-level container for boards, similar to Monday.com workspace
+// Contains multiple boards and team members
+model Workspace {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  logoUrl     String?   @map("logo_url")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  members        WorkspaceMember[]
+  boards         Board[]
+  migrationJobs  MigrationJob[]
+  invites        Invite[]
+  dashboards     Dashboard[]
+
+  // CRM relations
+  contacts       Contact[]
+  companies      Company[]
+  deals          Deal[]
+  crmActivities  CrmActivity[]
+  invoices       Invoice[]
+  documents      Document[]
+  employees      Employee[]
+
+  // Wealth management relations
+  products       Product[]
+  investments    Investment[]
+  serviceTasks   ServiceTask[]
+  diaryScans     DiaryScan[]
+
+  @@index([deletedAt])
+  @@map("workspaces")
+}
+
+// WorkspaceMember: Many-to-many relationship between users and workspaces
+// Supports role-based access control with invitation tracking
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  userId      String        @map("user_id")
+  workspaceId String        @map("workspace_id")
+  role        WorkspaceRole @default(EDITOR)
+  invitedBy   String?       @map("invited_by")  // User ID who sent the invite
+  invitedAt   DateTime      @default(now()) @map("invited_at")
+  joinedAt    DateTime?     @map("joined_at")   // Null until invite accepted
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([role])
+  @@map("workspace_members")
+}
+
+// BoardPermission: Per-board permission overrides for sharing with guests
+// Allows granting access to specific boards without full workspace membership
+model BoardPermission {
+  id        String    @id @default(cuid())
+  boardId   String    @map("board_id")
+  userId    String    @map("user_id")
+  role      BoardRole @default(VIEWER)
+  grantedBy String?   @map("granted_by")  // User ID who granted access
+  createdAt DateTime  @default(now()) @map("created_at")
+  expiresAt DateTime? @map("expires_at")  // Optional expiration for temporary access
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([boardId, userId])
+  @@index([userId])
+  @@index([boardId])
+  @@map("board_permissions")
+}
+
+// BoardRole: Roles for board-level permission overrides
+enum BoardRole {
+  ADMIN   // Full board control (manage columns, delete board)
+  EDITOR  // Create/edit items, comments, attachments
+  VIEWER  // Read-only access
+}
+
+// SystemRole: System-wide role for users
+enum SystemRole {
+  ADMIN   // Full control + manage members
+  EDITOR  // Can edit items, add tasks, manage columns
+  VIEWER  // Read-only, cannot edit anything
+}
+
+// WorkspaceRole: Hierarchical roles for workspace-level permissions
+// OWNER > ADMIN > EDITOR > VIEWER (descending permission level)
+enum WorkspaceRole {
+  OWNER   // Full control: billing, delete workspace, manage all members/roles
+  ADMIN   // Manage boards and members, but cannot transfer/delete workspace
+  EDITOR  // Create/edit items, comments, attachments on accessible boards
+  VIEWER  // Read-only access to boards/items/comments
+}
+
+// Invite: User invitations to join the platform or specific workspaces
+model Invite {
+  id          String       @id @default(cuid())
+  email       String
+  token       String       @unique @default(cuid())
+  role        WorkspaceRole @default(EDITOR)
+  status      InviteStatus @default(PENDING)
+  workspaceId String?      @map("workspace_id")
+  invitedById String       @map("invited_by_id")
+  expiresAt   DateTime     @map("expires_at")
+  acceptedAt  DateTime?    @map("accepted_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  workspace   Workspace?   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy   User         @relation(fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([token])
+  @@index([status])
+  @@index([workspaceId])
+  @@map("invites")
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  CANCELLED
+  LOGGED_IN
+}
+
+// ============================================================================
+// BOARD & COLUMNS (Dynamic Schema)
+// ============================================================================
+
+// Board: Container for items with customizable columns (like Monday.com board)
+// Each board has its own set of columns defining the data structure
+model Board {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  color       String    @default("#6366f1")
+  icon        String?
+  workspaceId String    @map("workspace_id")
+  creatorId   String    @map("creator_id")
+  isTemplate  Boolean   @default(false) @map("is_template")
+  position    Int       @default(0)
+  mondayId    String?   @unique @map("monday_id")  // External ID for Monday.com imports
+  importedAt  DateTime? @map("imported_at")        // When board was imported
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  workspace         Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator           User                   @relation("BoardCreator", fields: [creatorId], references: [id])
+  columns           Column[]
+  groups            ItemGroup[]
+  items             Item[]
+  activityLogs      ActivityLog[]
+  columnPreferences UserColumnPreference[]
+  views             BoardView[]
+  permissions       BoardPermission[]
+
+  @@index([workspaceId])
+  @@index([creatorId])
+  @@index([deletedAt])
+  @@map("boards")
+}
+
+// Column: Defines a field/column in a board with type and settings
+// Supports 12+ column types with JSON settings for type-specific config
+model Column {
+  id              String     @id @default(cuid())
+  boardId         String     @map("board_id")
+  title           String
+  type            ColumnType
+  position        Int        @default(0)
+  width           Int        @default(150)
+  isRequired      Boolean    @default(false) @map("is_required")
+  isSubitemColumn Boolean    @default(false) @map("is_subitem_column")  // True if this column is for subitems only
+  // JSON settings for type-specific configuration
+  // e.g., status labels/colors, number format, date format, etc.
+  settings        Json       @default("{}")
+  mondayId        String?    @map("monday_id")  // External ID for Monday.com imports
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+  deletedAt       DateTime?  @map("deleted_at")  // Soft delete
+
+  board       Board                  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  values      ItemValue[]
+  preferences UserColumnPreference[]
+
+  @@unique([boardId, mondayId])
+  @@index([boardId])
+  @@index([boardId, position])
+  @@index([deletedAt])
+  @@map("columns")
+}
+
+// UserColumnPreference: Per-user column visibility and width preferences
+model UserColumnPreference {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  columnId  String   @map("column_id")
+  boardId   String   @map("board_id")
+  isHidden  Boolean  @default(false) @map("is_hidden")
+  width     Int?     // Override column width per user
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  column Column @relation(fields: [columnId], references: [id], onDelete: Cascade)
+  board  Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, columnId])
+  @@index([userId, boardId])
+  @@map("user_column_preferences")
+}
+
+// BoardView: Saved filter/sort configurations for a board
+// Users can save their filter/sort combinations as named views
+model BoardView {
+  id          String   @id @default(cuid())
+  boardId     String   @map("board_id")
+  ownerId     String   @map("owner_id")
+  name        String
+  description String?
+  // JSON serialized filter conditions (AND/OR groups)
+  filters     Json     @default("[]")
+  // JSON serialized sort descriptors
+  sorts       Json     @default("[]")
+  // Hidden column IDs for this view
+  hiddenColumnIds String[] @default([]) @map("hidden_column_ids")
+  isDefault   Boolean  @default(false) @map("is_default")
+  isShared    Boolean  @default(false) @map("is_shared")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  owner User  @relation("ViewOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([boardId, ownerId, name])
+  @@index([boardId])
+  @@index([ownerId])
+  @@index([boardId, isShared])
+  @@map("board_views")
+}
+
+// ColumnType: Supported column types matching Monday.com functionality
+enum ColumnType {
+  TEXT           // Single line text
+  LONG_TEXT      // Multi-line text/rich text
+  NUMBER         // Numeric values with formatting
+  STATUS         // Dropdown with colored labels
+  DATE           // Single date
+  TIMELINE       // Date range (start/end)
+  PEOPLE         // User assignment (multiple)
+  CHECKBOX       // Boolean toggle
+  URL            // Clickable link
+  EMAIL          // Email address
+  PHONE          // Phone number
+  RATING         // Star rating (1-5 or custom)
+  DROPDOWN       // Single select dropdown
+  TAGS           // Multiple select tags
+  DEPENDENCY     // Link to other items
+  FILES          // File attachments
+  FORMULA        // Calculated field (future)
+  MIRROR         // Mirror from linked item (future)
+}
+
+// ============================================================================
+// ITEMS & VALUES (EAV Pattern)
+// ============================================================================
+
+// ItemGroup: Groups/sections within a board for organizing items
+// Similar to Monday.com groups with collapsible sections
+model ItemGroup {
+  id        String    @id @default(cuid())
+  boardId   String    @map("board_id")
+  name      String
+  color     String    @default("#6366f1")
+  position  Int       @default(0)
+  collapsed Boolean   @default(false)
+  mondayId  String?   @map("monday_id")  // External ID for Monday.com imports
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  board Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  items Item[]
+
+  @@unique([boardId, mondayId])
+  @@index([boardId])
+  @@index([boardId, position])
+  @@index([deletedAt])
+  @@map("item_groups")
+}
+
+// Item: A row in a board (task/record) with dynamic column values
+// Core entity that holds values for each column via ItemValue
+model Item {
+  id        String    @id @default(cuid())
+  boardId   String    @map("board_id")
+  groupId   String    @map("group_id")
+  name      String                       // Primary item name (always required)
+  position  Int       @default(0)
+  creatorId String    @map("creator_id")
+  parentId  String?   @map("parent_id")  // For subitems
+  mondayId  String?   @unique @map("monday_id")  // External ID for Monday.com imports
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  board        Board          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  group        ItemGroup      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  creator      User           @relation("ItemCreator", fields: [creatorId], references: [id])
+  parent       Item?          @relation("Subitems", fields: [parentId], references: [id], onDelete: Cascade)
+  subitems     Item[]         @relation("Subitems")
+  values       ItemValue[]
+  assignees    ItemAssignee[]
+  comments     Comment[]
+  attachments  Attachment[]
+  dependencies ItemDependency[] @relation("DependentItem")
+  dependents   ItemDependency[] @relation("DependsOnItem")
+  activityLogs ActivityLog[]
+
+  @@index([boardId])
+  @@index([groupId])
+  @@index([parentId])
+  @@index([boardId, groupId, position])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("items")
+}
+
+// ItemValue: Stores the actual values for each column in an item (EAV pattern)
+// Uses JSON for flexible value storage across all column types
+model ItemValue {
+  id        String   @id @default(cuid())
+  itemId    String   @map("item_id")
+  columnId  String   @map("column_id")
+  // Flexible value storage - structure depends on column type:
+  // TEXT/LONG_TEXT: { "text": "value" }
+  // NUMBER: { "number": 123.45 }
+  // STATUS: { "statusId": "status_1", "label": "Done", "color": "#00c875" }
+  // DATE: { "date": "2024-01-15" }
+  // TIMELINE: { "startDate": "2024-01-01", "endDate": "2024-01-15" }
+  // CHECKBOX: { "checked": true }
+  // URL: { "url": "https://...", "text": "Link text" }
+  // RATING: { "rating": 4 }
+  // DROPDOWN/TAGS: { "selectedIds": ["opt_1", "opt_2"] }
+  value     Json     @default("{}")
+  // Denormalized text for full-text search and sorting
+  textValue String?  @map("text_value")
+  // Denormalized number for numeric sorting/filtering
+  numValue  Float?   @map("num_value")
+  // Denormalized date for date sorting/filtering
+  dateValue DateTime? @map("date_value")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  column Column @relation(fields: [columnId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, columnId])
+  @@index([itemId])
+  @@index([columnId])
+  @@index([textValue])
+  @@index([numValue])
+  @@index([dateValue])
+  @@map("item_values")
+}
+
+// ItemAssignee: Many-to-many for People column (multiple assignees per item)
+model ItemAssignee {
+  id        String   @id @default(cuid())
+  itemId    String   @map("item_id")
+  userId    String   @map("user_id")
+  columnId  String   @map("column_id")  // Which people column
+  createdAt DateTime @default(now()) @map("created_at")
+
+  item   Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, userId, columnId])
+  @@index([itemId])
+  @@index([userId])
+  @@map("item_assignees")
+}
+
+// ItemDependency: Links between items for dependency columns
+model ItemDependency {
+  id              String         @id @default(cuid())
+  dependentItemId String         @map("dependent_item_id")
+  dependsOnItemId String         @map("depends_on_item_id")
+  type            DependencyType @default(FINISH_TO_START)
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  dependentItem Item @relation("DependentItem", fields: [dependentItemId], references: [id], onDelete: Cascade)
+  dependsOnItem Item @relation("DependsOnItem", fields: [dependsOnItemId], references: [id], onDelete: Cascade)
+
+  @@unique([dependentItemId, dependsOnItemId])
+  @@index([dependentItemId])
+  @@index([dependsOnItemId])
+  @@map("item_dependencies")
+}
+
+enum DependencyType {
+  FINISH_TO_START   // B can't start until A finishes
+  START_TO_START    // B can't start until A starts
+  FINISH_TO_FINISH  // B can't finish until A finishes
+  START_TO_FINISH   // B can't finish until A starts
+}
+
+// ============================================================================
+// COMMENTS & ATTACHMENTS
+// ============================================================================
+
+// Comment: Comments/updates on items with mentions and threading support
+model Comment {
+  id                  String    @id @default(cuid())
+  itemId              String    @map("item_id")
+  authorId            String    @map("author_id")
+  parentId            String?   @map("parent_id")     // For threading/replies
+  content             String                          // Rich text content
+  mentions            Json      @default("[]")        // Array of mentioned user IDs
+  isEdited            Boolean   @default(false) @map("is_edited")
+  mondayId            String?   @unique @map("monday_id")  // External ID for Monday.com imports
+  originalAuthorName  String?   @map("original_author_name") // Original author name from Monday.com
+  originalAuthorEmail String?   @map("original_author_email") // Original author email from Monday.com
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
+
+  item      Item       @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  author    User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent    Comment?   @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[]  @relation("CommentReplies")
+  reactions CommentReaction[]
+
+  @@index([itemId])
+  @@index([authorId])
+  @@index([parentId])
+  @@index([createdAt])
+  @@map("comments")
+}
+
+// CommentReaction: Reactions/likes on comments
+model CommentReaction {
+  id        String   @id @default(cuid())
+  commentId String   @map("comment_id")
+  userId    String   @map("user_id")
+  emoji     String   @default("👍")      // Emoji reaction (👍, ❤️, 🎉, etc.)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId, emoji])  // One reaction type per user per comment
+  @@index([commentId])
+  @@index([userId])
+  @@map("comment_reactions")
+}
+
+// Attachment: File attachments on items
+model Attachment {
+  id         String   @id @default(cuid())
+  itemId     String   @map("item_id")
+  uploaderId String   @map("uploader_id")
+  fileName   String   @map("file_name")
+  fileSize   Int      @map("file_size")      // Size in bytes
+  mimeType   String   @map("mime_type")
+  url        String                          // Storage URL (S3, etc.)
+  thumbnailUrl String? @map("thumbnail_url") // For images/videos
+  mondayId   String?  @unique @map("monday_id")  // External ID for Monday.com imports
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  item     Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  uploader User @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+
+  @@index([itemId])
+  @@map("attachments")
+}
+
+// ============================================================================
+// ACTIVITY LOG
+// ============================================================================
+
+// ActivityLog: Audit trail for all changes on boards/items
+model ActivityLog {
+  id        String   @id @default(cuid())
+  boardId   String   @map("board_id")
+  itemId    String?  @map("item_id")
+  userId    String   @map("user_id")
+  action    String                        // e.g., "created", "updated", "deleted"
+  entity    String                        // e.g., "item", "column", "comment"
+  changes   Json     @default("{}")       // Before/after values
+  createdAt DateTime @default(now()) @map("created_at")
+
+  board Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  item  Item? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([boardId])
+  @@index([itemId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+// ============================================================================
+// MIGRATION JOBS
+// ============================================================================
+
+// MigrationJob: Tracks import/migration jobs for Monday.com data
+model MigrationJob {
+  id            String          @id @default(cuid())
+  workspaceId   String          @map("workspace_id")
+  userId        String          @map("user_id")
+  status        MigrationStatus @default(PENDING)
+  
+  // File info
+  fileName      String          @map("file_name")
+  fileType      String          @map("file_type")  // csv, xlsx
+  fileSize      Int             @map("file_size")  // bytes
+  filePath      String?         @map("file_path")  // temporary storage path
+  
+  // Parsed data (stored as JSON for review before import)
+  parsedData    Json?           @map("parsed_data")
+  
+  // Summary stats
+  boardName     String?         @map("board_name")
+  columnsCount  Int?            @map("columns_count")
+  itemsCount    Int?            @map("items_count")
+  subitemsCount Int?            @map("subitems_count")
+  
+  // Result
+  resultBoardId String?         @map("result_board_id")
+  errorMessage  String?         @map("error_message")
+  
+  // Timestamps
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+  startedAt     DateTime?       @map("started_at")
+  completedAt   DateTime?       @map("completed_at")
+  
+  workspace     Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([status])
+  @@map("migration_jobs")
+}
+
+enum MigrationStatus {
+  PENDING      // Job created, waiting to start
+  PARSING      // File is being parsed
+  PARSED       // Parsing complete, ready for review
+  IMPORTING    // Import in progress
+  COMPLETED    // Import successful
+  FAILED       // Error occurred
+}
+
+// ============================================================================
+// DASHBOARDS & WIDGETS
+// ============================================================================
+
+// Dashboard: A customizable analytics dashboard with multiple widgets
+model Dashboard {
+  id          String           @id @default(cuid())
+  workspaceId String           @map("workspace_id")
+  name        String
+  description String?
+  privacy     DashboardPrivacy @default(MAIN)
+  position    Int              @default(0)
+  createdById String           @map("created_by_id")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+  deletedAt   DateTime?        @map("deleted_at")
+
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User             @relation("DashboardCreator", fields: [createdById], references: [id])
+  widgets     Widget[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+  @@index([deletedAt])
+  @@map("dashboards")
+}
+
+enum DashboardPrivacy {
+  MAIN     // Visible to everyone in workspace
+  PRIVATE  // Only visible to creator
+}
+
+// Widget: A chart/visualization component on a dashboard
+model Widget {
+  id          String     @id @default(cuid())
+  dashboardId String     @map("dashboard_id")
+  name        String
+  type        WidgetType @default(BAR)
+  // Position and size in grid layout
+  gridX       Int        @default(0) @map("grid_x")
+  gridY       Int        @default(0) @map("grid_y")
+  gridW       Int        @default(6) @map("grid_w")  // Width in grid units (12-column grid)
+  gridH       Int        @default(4) @map("grid_h")  // Height in grid units
+  // Chart configuration
+  config      Json       @default("{}")  // Stores all chart settings
+  // Data source configuration
+  // config structure:
+  // {
+  //   xAxis: { columnId?: string, type: 'status' | 'people' | 'date' | 'group' | 'board' },
+  //   yAxis: { type: 'count' | 'sum' | 'avg', columnId?: string },
+  //   boards: [{ boardId: string, groupIds?: string[] }],
+  //   columns: string[],  // Selected column IDs to show
+  //   benchmarks: [{ value: number, label: string, color: string }],
+  //   customize: {
+  //     sortBy: 'x-asc' | 'x-desc' | 'y-asc' | 'y-desc',
+  //     showLabels: boolean,
+  //     showEmptyValues: boolean,
+  //     showTopN: number | null,
+  //     cumulative: boolean
+  //   }
+  // }
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  dashboard   Dashboard  @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+
+  @@index([dashboardId])
+  @@map("widgets")
+}
+
+enum WidgetType {
+  // Pie charts
+  PIE
+  DONUT
+  // Bar charts
+  BAR
+  STACKED_BAR
+  GROUPED_BAR
+  // Line charts
+  LINE
+  AREA
+  STACKED_AREA
+  // Column charts
+  COLUMN
+  STACKED_COLUMN
+  // Other
+  TABLE
+  NUMBER
+  SCATTER
+}
+
+// ============================================================================
+// CRM: CONTACTS, COMPANIES, DEALS
+// ============================================================================
+
+enum ContactType {
+  INVESTOR
+  FOUNDER
+  PARTNER
+  ADVISOR
+  LP_CONTACT
+  CLIENT
+  PROSPECT_CLIENT
+  OTHER
+}
+
+enum ContactStatus {
+  ACTIVE
+  INACTIVE
+  PROSPECT
+  CHURNED
+}
+
+enum LeadSource {
+  REFERRAL
+  WEBSITE
+  CONFERENCE
+  COLD_OUTREACH
+  INBOUND
+  NETWORK
+  WALK_IN
+  SOCIAL_MEDIA
+  OTHER
+}
+
+enum ActivityChannel {
+  ONLINE
+  OFFLINE
+  F2F
+}
+
+model Contact {
+  id          String        @id @default(cuid())
+  workspaceId String        @map("workspace_id")
+  firstName   String        @map("first_name")
+  lastName    String        @map("last_name")
+  email       String?
+  phone       String?
+  title       String?
+  type        ContactType   @default(OTHER)
+  status      ContactStatus @default(PROSPECT)
+  source      LeadSource?
+  leadScore   Int           @default(0) @map("lead_score")
+  avatarUrl   String?       @map("avatar_url")
+  linkedinUrl String?       @map("linkedin_url")
+  notes       String?
+  tags        String[]      @default([])
+  customFields Json         @default("{}") @map("custom_fields")
+  companyId   String?       @map("company_id")
+  ownerId     String?       @map("owner_id")
+  createdById String        @map("created_by_id")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  deletedAt   DateTime?     @map("deleted_at")
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  company      Company?      @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  owner        User?         @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy    User          @relation("ContactCreator", fields: [createdById], references: [id])
+  activities   CrmActivity[]
+  dealContacts DealContact[]
+  documents    Document[]    @relation("ContactDocuments")
+  invoices     Invoice[]
+  portalAccess    Boolean       @default(false) @map("portal_access")
+  portalLastLogin DateTime?     @map("portal_last_login")
+  customerPortalId String?      @map("customer_portal_id")
+  referredById String?       @map("referred_by_id")
+  referredBy   Contact?      @relation("ContactReferral", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals    Contact[]     @relation("ContactReferral")
+
+  // Wealth management relations
+  investments  Investment[]
+  serviceTasks ServiceTask[]
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId])
+  @@index([companyId])
+  @@index([ownerId])
+  @@index([type])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("contacts")
+}
+
+enum CompanyType {
+  PORTFOLIO_COMPANY
+  LP
+  CO_INVESTOR
+  FUND_ENTITY
+  SERVICE_PROVIDER
+  OTHER
+}
+
+enum CompanyStage {
+  PRE_SEED
+  SEED
+  SERIES_A
+  SERIES_B
+  SERIES_C
+  GROWTH
+  PRE_IPO
+  PUBLIC
+  ACQUIRED
+  DEFUNCT
+}
+
+model Company {
+  id              String        @id @default(cuid())
+  workspaceId     String        @map("workspace_id")
+  name            String
+  type            CompanyType   @default(OTHER)
+  stage           CompanyStage?
+  industry        String?
+  website         String?
+  description     String?
+  logoUrl         String?       @map("logo_url")
+  foundedYear     Int?          @map("founded_year")
+  headquarters    String?
+  employeeCount   Int?          @map("employee_count")
+  totalFunding    Float?        @map("total_funding")
+  lastRoundSize   Float?        @map("last_round_size")
+  lastRoundDate   DateTime?     @map("last_round_date")
+  valuation       Float?
+  ownershipPct    Float?        @map("ownership_pct")
+  commitmentAmount Float?       @map("commitment_amount")
+  calledAmount    Float?        @map("called_amount")
+  tags            String[]      @default([])
+  customFields    Json          @default("{}") @map("custom_fields")
+  ownerId         String?       @map("owner_id")
+  createdById     String        @map("created_by_id")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  deletedAt       DateTime?     @map("deleted_at")
+
+  workspace  Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  owner      User?      @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy  User       @relation("CompanyCreator", fields: [createdById], references: [id])
+  contacts   Contact[]
+  deals      Deal[]
+  documents  Document[] @relation("CompanyDocuments")
+  invoices   Invoice[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+  @@index([type])
+  @@index([stage])
+  @@index([ownerId])
+  @@index([deletedAt])
+  @@map("companies")
+}
+
+enum DealStage {
+  SOURCING
+  SCREENING
+  DUE_DILIGENCE
+  IC_REVIEW
+  TERM_SHEET
+  NEGOTIATION
+  CLOSING
+  CLOSED_WON
+  CLOSED_LOST
+  ON_HOLD
+}
+
+enum DealType {
+  INVESTMENT
+  FUNDRAISING
+  CO_INVESTMENT
+  SECONDARY
+  EXIT
+}
+
+model Deal {
+  id            String    @id @default(cuid())
+  workspaceId   String    @map("workspace_id")
+  name          String
+  type          DealType  @default(INVESTMENT)
+  stage         DealStage @default(SOURCING)
+  value         Float?
+  probability   Int       @default(0)
+  expectedClose DateTime? @map("expected_close")
+  actualClose   DateTime? @map("actual_close")
+  description   String?
+  instrument    String?
+  leadInvestor  String?   @map("lead_investor")
+  boardSeat     Boolean   @default(false) @map("board_seat")
+  companyId     String?   @map("company_id")
+  ownerId       String?   @map("owner_id")
+  createdById   String    @map("created_by_id")
+  tags          String[]  @default([])
+  customFields  Json      @default("{}") @map("custom_fields")
+  lostReason    String?   @map("lost_reason")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
+
+  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  company      Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  owner        User?            @relation("DealOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdBy    User             @relation("DealCreator", fields: [createdById], references: [id])
+  dealContacts DealContact[]
+  activities   CrmActivity[]
+  documents    Document[]       @relation("DealDocuments")
+  stageHistory DealStageHistory[]
+
+  @@index([workspaceId])
+  @@index([companyId])
+  @@index([ownerId])
+  @@index([stage])
+  @@index([type])
+  @@index([expectedClose])
+  @@index([deletedAt])
+  @@map("deals")
+}
+
+model DealContact {
+  id        String   @id @default(cuid())
+  dealId    String   @map("deal_id")
+  contactId String   @map("contact_id")
+  role      String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  deal    Deal    @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([dealId, contactId])
+  @@index([dealId])
+  @@index([contactId])
+  @@map("deal_contacts")
+}
+
+model DealStageHistory {
+  id          String    @id @default(cuid())
+  dealId      String    @map("deal_id")
+  fromStage   DealStage @map("from_stage")
+  toStage     DealStage @map("to_stage")
+  changedById String    @map("changed_by_id")
+  notes       String?
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  deal      Deal @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  changedBy User @relation("StageChangeUser", fields: [changedById], references: [id])
+
+  @@index([dealId])
+  @@index([createdAt])
+  @@map("deal_stage_history")
+}
+
+// ============================================================================
+// CRM: ACTIVITIES
+// ============================================================================
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  NOTE
+  TASK
+  SITE_VISIT
+}
+
+model CrmActivity {
+  id           String       @id @default(cuid())
+  workspaceId  String       @map("workspace_id")
+  type         ActivityType
+  subject      String
+  description  String?
+  date         DateTime     @default(now())
+  duration     Int?
+  outcome      String?
+  contactId    String?      @map("contact_id")
+  dealId       String?      @map("deal_id")
+  createdById  String       @map("created_by_id")
+  assignedToId String?      @map("assigned_to_id")
+  channel      ActivityChannel? @default(ONLINE)
+  isCompleted  Boolean      @default(false) @map("is_completed")
+  dueDate      DateTime?    @map("due_date")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+  deletedAt    DateTime?    @map("deleted_at")
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact     Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  deal        Deal?        @relation(fields: [dealId], references: [id], onDelete: SetNull)
+  createdBy   User         @relation("CrmActivityCreator", fields: [createdById], references: [id])
+  assignedTo  User?        @relation("CrmActivityAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  investments Investment[]
+
+  @@index([workspaceId])
+  @@index([contactId])
+  @@index([dealId])
+  @@index([type])
+  @@index([date])
+  @@index([assignedToId])
+  @@index([deletedAt])
+  @@map("crm_activities")
+}
+
+// ============================================================================
+// FINANCE: INVOICES
+// ============================================================================
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+  CANCELLED
+  PARTIALLY_PAID
+}
+
+enum InvoiceType {
+  MANAGEMENT_FEE
+  CARRY
+  EXPENSE
+  CAPITAL_CALL
+  DISTRIBUTION
+  OTHER
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  workspaceId   String        @map("workspace_id")
+  invoiceNumber String        @map("invoice_number")
+  type          InvoiceType   @default(OTHER)
+  status        InvoiceStatus @default(DRAFT)
+  contactId     String?       @map("contact_id")
+  companyId     String?       @map("company_id")
+  issueDate     DateTime      @map("issue_date")
+  dueDate       DateTime      @map("due_date")
+  paidDate      DateTime?     @map("paid_date")
+  subtotal      Float         @default(0)
+  taxRate       Float         @default(0) @map("tax_rate")
+  taxAmount     Float         @default(0) @map("tax_amount")
+  totalAmount   Float         @default(0) @map("total_amount")
+  paidAmount    Float         @default(0) @map("paid_amount")
+  currency      String        @default("USD")
+  notes         String?
+  terms         String?
+  createdById   String        @map("created_by_id")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+  deletedAt     DateTime?     @map("deleted_at")
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  company   Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  createdBy User            @relation("InvoiceCreator", fields: [createdById], references: [id])
+  lineItems InvoiceLineItem[]
+
+  @@unique([workspaceId, invoiceNumber])
+  @@index([workspaceId])
+  @@index([status])
+  @@index([contactId])
+  @@index([companyId])
+  @@index([dueDate])
+  @@index([deletedAt])
+  @@map("invoices")
+}
+
+model InvoiceLineItem {
+  id          String @id @default(cuid())
+  invoiceId   String @map("invoice_id")
+  description String
+  quantity    Float  @default(1)
+  unitPrice   Float  @map("unit_price")
+  amount      Float
+  position    Int    @default(0)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+// ============================================================================
+// DOCUMENTS
+// ============================================================================
+
+enum DocumentType {
+  TERM_SHEET
+  LPA
+  NDA
+  SIDE_LETTER
+  SUBSCRIPTION_AGREEMENT
+  FINANCIAL_REPORT
+  PITCH_DECK
+  DD_REPORT
+  BOARD_RESOLUTION
+  OTHER
+}
+
+model Document {
+  id          String       @id @default(cuid())
+  workspaceId String       @map("workspace_id")
+  name        String
+  type        DocumentType @default(OTHER)
+  fileName    String       @map("file_name")
+  fileSize    Int          @map("file_size")
+  mimeType    String       @map("mime_type")
+  url         String
+  version     Int          @default(1)
+  contactId   String?      @map("contact_id")
+  companyId   String?      @map("company_id")
+  dealId      String?      @map("deal_id")
+  tags        String[]     @default([])
+  expiresAt   DateTime?    @map("expires_at")
+  uploadedById String      @map("uploaded_by_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+  deletedAt   DateTime?    @map("deleted_at")
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact    Contact?  @relation("ContactDocuments", fields: [contactId], references: [id], onDelete: SetNull)
+  company    Company?  @relation("CompanyDocuments", fields: [companyId], references: [id], onDelete: SetNull)
+  deal       Deal?     @relation("DealDocuments", fields: [dealId], references: [id], onDelete: SetNull)
+  uploadedBy User      @relation("DocumentUploader", fields: [uploadedById], references: [id])
+
+  @@index([workspaceId])
+  @@index([contactId])
+  @@index([companyId])
+  @@index([dealId])
+  @@index([type])
+  @@index([deletedAt])
+  @@map("documents")
+}
+
+// ============================================================================
+// HR: EMPLOYEES & LEAVE
+// ============================================================================
+
+enum EmployeeStatus {
+  ACTIVE
+  ON_LEAVE
+  TERMINATED
+  PROBATION
+}
+
+enum LeaveType {
+  ANNUAL
+  SICK
+  PERSONAL
+  PARENTAL
+  UNPAID
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model Employee {
+  id          String         @id @default(cuid())
+  workspaceId String         @map("workspace_id")
+  userId      String?        @unique @map("user_id")
+  firstName   String         @map("first_name")
+  lastName    String         @map("last_name")
+  email       String
+  phone       String?
+  department  String?
+  jobTitle    String?        @map("job_title")
+  status      EmployeeStatus @default(ACTIVE)
+  joinDate    DateTime       @map("join_date")
+  exitDate    DateTime?      @map("exit_date")
+  salary      Float?
+  currency    String         @default("INR")
+  reportingTo String?        @map("reporting_to")
+  notes       String?
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+  deletedAt   DateTime?      @map("deleted_at")
+
+  workspace     Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User?          @relation("EmployeeUser", fields: [userId], references: [id], onDelete: SetNull)
+  manager       Employee?      @relation("EmployeeManager", fields: [reportingTo], references: [id], onDelete: SetNull)
+  directReports Employee[]     @relation("EmployeeManager")
+  leaveRequests LeaveRequest[]
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId])
+  @@index([userId])
+  @@index([department])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("employees")
+}
+
+model LeaveRequest {
+  id          String      @id @default(cuid())
+  employeeId  String      @map("employee_id")
+  type        LeaveType
+  status      LeaveStatus @default(PENDING)
+  startDate   DateTime    @map("start_date")
+  endDate     DateTime    @map("end_date")
+  reason      String?
+  approvedById String?    @map("approved_by_id")
+  respondedAt DateTime?   @map("responded_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  approvedBy User?    @relation("LeaveApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId])
+  @@index([status])
+  @@index([startDate, endDate])
+  @@map("leave_requests")
+}
+
+// ============================================================================
+// WEALTH MANAGEMENT: PRODUCTS
+// ============================================================================
+
+enum ProductCategory {
+  MUTUAL_FUND
+  INSURANCE
+  LOAN
+}
+
+enum ProductSubCategory {
+  LUMP_SUM
+  STP
+  SWP
+  TERM
+  HEALTH
+  PROJECT
+}
+
+model Product {
+  id                  String             @id @default(cuid())
+  workspaceId         String             @map("workspace_id")
+  name                String
+  category            ProductCategory
+  subCategory         ProductSubCategory? @map("sub_category")
+  description         String?
+  provider            String?
+  isActive            Boolean            @default(true) @map("is_active")
+  commissionRate      Float?             @map("commission_rate")
+  commissionStructure Json?              @map("commission_structure")
+  tags                String[]           @default([])
+  customFields        Json               @default("{}") @map("custom_fields")
+  createdById         String             @map("created_by_id")
+  createdAt           DateTime           @default(now()) @map("created_at")
+  updatedAt           DateTime           @updatedAt @map("updated_at")
+  deletedAt           DateTime?          @map("deleted_at")
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User         @relation("ProductCreator", fields: [createdById], references: [id])
+  investments Investment[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId])
+  @@index([category])
+  @@index([isActive])
+  @@index([deletedAt])
+  @@map("products")
+}
+
+// ============================================================================
+// WEALTH MANAGEMENT: INVESTMENTS
+// ============================================================================
+
+enum InvestmentStatus {
+  PENDING
+  ACTIVE
+  MATURED
+  CANCELLED
+}
+
+model Investment {
+  id           String           @id @default(cuid())
+  workspaceId  String           @map("workspace_id")
+  contactId    String           @map("contact_id")
+  productId    String           @map("product_id")
+  activityId   String?          @map("activity_id")
+  amount       Float
+  purchaseDate DateTime         @map("purchase_date")
+  status       InvestmentStatus @default(PENDING)
+  renewalDate  DateTime?        @map("renewal_date")
+  maturityDate DateTime?        @map("maturity_date")
+  notes        String?
+  reference    String?
+  customFields Json             @default("{}") @map("custom_fields")
+  createdById  String           @map("created_by_id")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+  deletedAt    DateTime?        @map("deleted_at")
+
+  workspace Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact   Contact     @relation(fields: [contactId], references: [id])
+  product   Product     @relation(fields: [productId], references: [id])
+  activity  CrmActivity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  createdBy User        @relation("InvestmentCreator", fields: [createdById], references: [id])
+
+  @@index([workspaceId])
+  @@index([contactId])
+  @@index([productId])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("investments")
+}
+
+// ============================================================================
+// WEALTH MANAGEMENT: SERVICE TASKS
+// ============================================================================
+
+enum ServiceTaskType {
+  PORTFOLIO_REVIEW
+  GOAL_TRACKING
+  GAP_ANALYSIS
+  CASH_FLOW_REVIEW
+  GENERAL
+}
+
+enum ServiceTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  OVERDUE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum RecurrenceFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  ANNUALLY
+}
+
+model ServiceTask {
+  id                  String              @id @default(cuid())
+  workspaceId         String              @map("workspace_id")
+  contactId           String              @map("contact_id")
+  type                ServiceTaskType     @default(GENERAL)
+  status              ServiceTaskStatus   @default(PENDING)
+  priority            Priority            @default(MEDIUM)
+  title               String
+  description         String?
+  dueDate             DateTime            @map("due_date")
+  completionDate      DateTime?           @map("completion_date")
+  isRecurring         Boolean             @default(false) @map("is_recurring")
+  recurrenceFrequency RecurrenceFrequency? @map("recurrence_frequency")
+  nextDueDate         DateTime?           @map("next_due_date")
+  assignedToId        String?             @map("assigned_to_id")
+  createdById         String              @map("created_by_id")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  deletedAt           DateTime?           @map("deleted_at")
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  contact    Contact   @relation(fields: [contactId], references: [id])
+  assignedTo User?     @relation("ServiceTaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdBy  User      @relation("ServiceTaskCreator", fields: [createdById], references: [id])
+
+  @@index([workspaceId])
+  @@index([contactId])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([dueDate])
+  @@index([deletedAt])
+  @@map("service_tasks")
+}
+
+// ============================================================================
+// DIARY SCAN: AI-powered handwritten note extraction
+// ============================================================================
+
+enum ScanStatus {
+  UPLOADED
+  EXTRACTING
+  EXTRACTED
+  CONFIRMED
+  FAILED
+}
+
+model DiaryScan {
+  id             String     @id @default(cuid())
+  workspaceId    String     @map("workspace_id")
+  fileUrls       String[]   @map("file_urls")
+  rawExtraction  Json?      @map("raw_extraction")
+  status         ScanStatus @default(UPLOADED)
+  createdById    String     @map("created_by_id")
+  activityId     String?    @map("activity_id")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("DiaryScanCreator", fields: [createdById], references: [id])
+
+  @@index([workspaceId])
+  @@index([createdById])
+  @@map("diary_scans")
+}
