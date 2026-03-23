@@ -247,6 +247,7 @@ model Board {
   workspaceId String    @map("workspace_id")
   creatorId   String    @map("creator_id")
   isTemplate  Boolean   @default(false) @map("is_template")
+  boardType   String?   @map("board_type")  // CRM_LEADS, CRM_CONTACTS, CRM_ACCOUNTS, CRM_DEALS (null = regular board)
   position    Int       @default(0)
   mondayId    String?   @unique @map("monday_id")  // External ID for Monday.com imports
   importedAt  DateTime? @map("imported_at")        // When board was imported

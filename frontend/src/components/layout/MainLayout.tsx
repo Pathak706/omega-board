@@ -21,11 +21,6 @@ import {
   UserPlus,
   Contact,
   DollarSign,
-  GitBranch,
-  BookOpen,
-  Package,
-  TrendingUp,
-  ClipboardCheck,
   ScanLine,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -136,22 +131,33 @@ export function MainLayout() {
   };
 
   const [crmMenuOpen, setCrmMenuOpen] = useState(true);
+  const [crmBoards, setCrmBoards] = useState<Board[]>([]);
+  const [crmLoading, setCrmLoading] = useState(false);
+
+  // Load CRM boards for the first workspace
+  useEffect(() => {
+    if (workspaces.length > 0 && crmBoards.length === 0 && !crmLoading) {
+      setCrmLoading(true);
+      boardsApi.listCrmBoards(workspaces[0].id)
+        .then((res) => {
+          const boards = res.data?.boards ?? [];
+          setCrmBoards(boards);
+        })
+        .catch(() => {})
+        .finally(() => setCrmLoading(false));
+    }
+  }, [workspaces]);
+
+  const CRM_ICONS: Record<string, typeof DollarSign> = {
+    CRM_LEADS: ScanLine,
+    CRM_CONTACTS: Contact,
+    CRM_ACCOUNTS: Building2,
+    CRM_DEALS: DollarSign,
+  };
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Profile', href: '/profile', icon: User },
-  ];
-
-  const crmNavigation = [
-    { name: 'Worklog', href: '/crm/worklog', icon: BookOpen },
-    { name: 'Contacts', href: '/crm/contacts', icon: Contact },
-    { name: 'Companies', href: '/crm/companies', icon: Building2 },
-    { name: 'Deals', href: '/crm/deals', icon: DollarSign },
-    { name: 'Pipeline', href: '/crm/deals/pipeline', icon: GitBranch },
-    { name: 'Products', href: '/crm/products', icon: Package },
-    { name: 'Investments', href: '/crm/investments', icon: TrendingUp },
-    { name: 'Service Tasks', href: '/crm/service-tasks', icon: ClipboardCheck },
-    { name: 'Diary Scan', href: '/crm/diary-scan', icon: ScanLine },
   ];
 
   const adminNavigation = [
@@ -243,7 +249,7 @@ export function MainLayout() {
             ))}
           </ul>
 
-          {/* CRM Section */}
+          {/* CRM Section — Monday.com-style board links */}
           {!sidebarCollapsed && (
             <div className="mt-6">
               <button
@@ -258,20 +264,49 @@ export function MainLayout() {
               </button>
               {crmMenuOpen && (
                 <ul className="mt-1 space-y-1">
-                  {crmNavigation.map((item) => (
-                    <li key={item.name}>
-                      <Link
-                        to={item.href}
-                        className={cn(
-                          "flex items-center gap-3 px-3 py-2 pl-6 text-sm font-medium rounded-lg hover:bg-emerald-50 transition-colors text-emerald-700",
-                          location.pathname === item.href && "bg-emerald-100 text-emerald-900"
-                        )}
-                      >
-                        <item.icon className="h-4 w-4" />
-                        {item.name}
-                      </Link>
+                  {crmLoading ? (
+                    <li className="px-3 py-2 pl-6 text-sm text-gray-400 flex items-center gap-2">
+                      <Loader2 className="h-3 w-3 animate-spin" /> Loading...
                     </li>
-                  ))}
+                  ) : crmBoards.length === 0 && workspaces.length === 0 ? (
+                    <li className="px-3 py-2 pl-6 text-xs text-gray-400">Create a workspace first</li>
+                  ) : (
+                    <>
+                      {crmBoards.map((board) => {
+                        const Icon = CRM_ICONS[board.boardType || ''] || FolderKanban;
+                        const href = `/project/${board.id}`;
+                        return (
+                          <li key={board.id}>
+                            <Link
+                              to={href}
+                              className={cn(
+                                "flex items-center gap-3 px-3 py-2 pl-6 text-sm font-medium rounded-lg hover:bg-emerald-50 transition-colors text-emerald-700",
+                                location.pathname === href && "bg-emerald-100 text-emerald-900"
+                              )}
+                            >
+                              <Icon className="h-4 w-4" />
+                              {board.name}
+                              {(board._count?.items ?? 0) > 0 && (
+                                <span className="ml-auto text-xs text-gray-400">{board._count?.items}</span>
+                              )}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                      <li>
+                        <Link
+                          to="/crm/diary-scan"
+                          className={cn(
+                            "flex items-center gap-3 px-3 py-2 pl-6 text-sm font-medium rounded-lg hover:bg-emerald-50 transition-colors text-emerald-700",
+                            location.pathname === '/crm/diary-scan' && "bg-emerald-100 text-emerald-900"
+                          )}
+                        >
+                          <ScanLine className="h-4 w-4" />
+                          Diary Scan
+                        </Link>
+                      </li>
+                    </>
+                  )}
                 </ul>
               )}
             </div>

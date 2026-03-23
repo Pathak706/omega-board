@@ -20,20 +20,6 @@ import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { InviteAcceptPage } from './pages/InviteAcceptPage';
 import { AnalyticsDashboardPage } from './pages/AnalyticsDashboardPage';
 import { AuditLogPage } from './pages/AuditLogPage';
-import { ContactsListPage } from './pages/ContactsListPage';
-import { ContactDetailPage } from './pages/ContactDetailPage';
-import { CompaniesListPage } from './pages/CompaniesListPage';
-import { CompanyDetailPage } from './pages/CompanyDetailPage';
-import { DealsListPage } from './pages/DealsListPage';
-import { DealDetailPage } from './pages/DealDetailPage';
-import { DealsPipelinePage } from './pages/DealsPipelinePage';
-import { WorklogPage } from './pages/WorklogPage';
-import { ProductsListPage } from './pages/ProductsListPage';
-import { ProductDetailPage } from './pages/ProductDetailPage';
-import { InvestmentsListPage } from './pages/InvestmentsListPage';
-import { InvestmentDetailPage } from './pages/InvestmentDetailPage';
-import { ServiceTasksListPage } from './pages/ServiceTasksListPage';
-import { ServiceTaskDetailPage } from './pages/ServiceTaskDetailPage';
 import { DiaryScanPage } from './pages/DiaryScanPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -96,21 +82,7 @@ export default function App() {
         <Route path="/analytics/:dashboardId" element={<AnalyticsDashboardPage />} />
         <Route path="/admin/audit" element={<AuditLogPage />} />
 
-        {/* CRM */}
-        <Route path="/crm/worklog" element={<WorklogPage />} />
-        <Route path="/crm/contacts" element={<ContactsListPage />} />
-        <Route path="/crm/contacts/:contactId" element={<ContactDetailPage />} />
-        <Route path="/crm/companies" element={<CompaniesListPage />} />
-        <Route path="/crm/companies/:companyId" element={<CompanyDetailPage />} />
-        <Route path="/crm/deals" element={<DealsListPage />} />
-        <Route path="/crm/deals/pipeline" element={<DealsPipelinePage />} />
-        <Route path="/crm/deals/:dealId" element={<DealDetailPage />} />
-        <Route path="/crm/products" element={<ProductsListPage />} />
-        <Route path="/crm/products/:productId" element={<ProductDetailPage />} />
-        <Route path="/crm/investments" element={<InvestmentsListPage />} />
-        <Route path="/crm/investments/:investmentId" element={<InvestmentDetailPage />} />
-        <Route path="/crm/service-tasks" element={<ServiceTasksListPage />} />
-        <Route path="/crm/service-tasks/:taskId" element={<ServiceTaskDetailPage />} />
+        {/* CRM — boards handle Leads/Contacts/Accounts/Deals via /project/:id */}
         <Route path="/crm/diary-scan" element={<DiaryScanPage />} />
       </Route>
 

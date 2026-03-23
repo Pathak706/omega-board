@@ -5,9 +5,12 @@ export interface Board {
   name: string;
   description: string | null;
   color: string;
+  icon?: string | null;
+  boardType?: string | null;
   workspaceId: string;
   createdAt: string;
   updatedAt: string;
+  _count?: { items: number };
 }
 
 export interface CreateBoardInput {
@@ -76,6 +79,11 @@ export interface BoardDetails extends Board {
 }
 
 export const boardsApi = {
+  listCrmBoards: async (workspaceId: string): Promise<ApiResponse<{ boards: Board[] }>> => {
+    const response = await api.get(`/boards/workspace/${workspaceId}/crm`);
+    return response.data;
+  },
+
   list: async (workspaceId: string): Promise<ApiResponse<Board[]>> => {
     const response = await api.get(`/boards/workspace/${workspaceId}`);
     return response.data;

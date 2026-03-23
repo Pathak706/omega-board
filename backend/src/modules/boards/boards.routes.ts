@@ -13,6 +13,9 @@ router.use(authenticate);
 // GET /api/v1/boards/search - Search boards across all workspaces
 router.get('/search', controller.searchBoards);
 
+// GET /api/v1/boards/workspace/:workspaceId/crm - Get CRM boards (lazy-init)
+router.get('/workspace/:workspaceId/crm', requireWorkspaceRole('VIEWER'), controller.getCrmBoards);
+
 // GET /api/v1/workspaces/:workspaceId/boards - List boards in workspace (VIEWER+)
 router.get('/workspace/:workspaceId', controller.getBoardsByWorkspace);
 

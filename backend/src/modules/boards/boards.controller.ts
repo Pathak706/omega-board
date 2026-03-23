@@ -1,9 +1,19 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../../types/api.types.js';
 import * as boardService from './boards.service.js';
+import { getCrmBoards as getCrmBoardsService } from '../crm-templates/crm-templates.service.js';
 import { sendSuccess, sendCreated, sendNoContent } from '../../utils/response.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { getBoardRole } from '../../middleware/checkRole.js';
+
+export const getCrmBoards = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { workspaceId } = req.params;
+    const userId = req.user!.userId;
+    const boards = await getCrmBoardsService(workspaceId!, userId);
+    return sendSuccess(res, { boards });
+  }
+);
 
 export const getBoardsByWorkspace = asyncHandler(
   async (req: AuthenticatedRequest, res: Response) => {
