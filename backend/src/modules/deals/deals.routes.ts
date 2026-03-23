@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as controller from './deals.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { AppError } from '../../utils/AppError.js';
 import type { Request, Response, NextFunction } from 'express';
@@ -102,17 +103,18 @@ const linkContactSchema = z.object({
 // ============================================================================
 
 // GET /workspace/:workspaceId - List deals
-router.get('/workspace/:workspaceId', controller.listDeals);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listDeals);
 
 // GET /workspace/:workspaceId/pipeline - Pipeline view
-router.get('/workspace/:workspaceId/pipeline', controller.getDealPipeline);
+router.get('/workspace/:workspaceId/pipeline', requireWorkspaceRole('VIEWER'), controller.getDealPipeline);
 
 // GET /workspace/:workspaceId/metrics - Deal metrics
-router.get('/workspace/:workspaceId/metrics', controller.getDealMetrics);
+router.get('/workspace/:workspaceId/metrics', requireWorkspaceRole('VIEWER'), controller.getDealMetrics);
 
 // POST /workspace/:workspaceId - Create deal
 router.post(
   '/workspace/:workspaceId',
+  requireWorkspaceRole('EDITOR'),
   validateBody(createDealSchema),
   controller.createDeal
 );

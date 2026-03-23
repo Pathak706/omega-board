@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as controller from './products.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { AppError } from '../../utils/AppError.js';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -40,8 +41,8 @@ const createProductSchema = z.object({
 const updateProductSchema = createProductSchema.partial();
 
 // Workspace-scoped routes
-router.get('/workspace/:workspaceId', controller.listProducts);
-router.post('/workspace/:workspaceId', validateBody(createProductSchema), controller.createProduct);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listProducts);
+router.post('/workspace/:workspaceId', requireWorkspaceRole('EDITOR'), validateBody(createProductSchema), controller.createProduct);
 
 // Product-scoped routes
 router.get('/:id', controller.getProductById);

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as controller from './investments.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { AppError } from '../../utils/AppError.js';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -40,9 +41,9 @@ const createInvestmentSchema = z.object({
 const updateInvestmentSchema = createInvestmentSchema.partial();
 
 // Workspace-scoped routes
-router.get('/workspace/:workspaceId', controller.listInvestments);
-router.get('/workspace/:workspaceId/summary', controller.getInvestmentSummary);
-router.post('/workspace/:workspaceId', validateBody(createInvestmentSchema), controller.createInvestment);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listInvestments);
+router.get('/workspace/:workspaceId/summary', requireWorkspaceRole('VIEWER'), controller.getInvestmentSummary);
+router.post('/workspace/:workspaceId', requireWorkspaceRole('EDITOR'), validateBody(createInvestmentSchema), controller.createInvestment);
 
 // Investment-scoped routes
 router.get('/:id', controller.getInvestmentById);

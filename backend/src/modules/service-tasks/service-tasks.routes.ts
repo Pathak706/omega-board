@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as controller from './service-tasks.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { AppError } from '../../utils/AppError.js';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -52,9 +53,9 @@ const updateServiceTaskSchema = z.object({
 });
 
 // Workspace-scoped routes
-router.get('/workspace/:workspaceId', controller.listServiceTasks);
-router.get('/workspace/:workspaceId/overdue', controller.listOverdueTasks);
-router.post('/workspace/:workspaceId', validateBody(createServiceTaskSchema), controller.createServiceTask);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listServiceTasks);
+router.get('/workspace/:workspaceId/overdue', requireWorkspaceRole('VIEWER'), controller.listOverdueTasks);
+router.post('/workspace/:workspaceId', requireWorkspaceRole('EDITOR'), validateBody(createServiceTaskSchema), controller.createServiceTask);
 
 // Task-scoped routes
 router.get('/:id', controller.getServiceTaskById);

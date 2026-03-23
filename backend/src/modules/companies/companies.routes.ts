@@ -2,6 +2,7 @@ import { Router } from 'express';
 import * as controller from './companies.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { z } from 'zod';
 
 const router = Router();
@@ -72,6 +73,7 @@ const updateCompanySchema = createCompanySchema.partial().extend({
 // GET /api/v1/companies/workspace/:workspaceId - List companies
 router.get(
   '/workspace/:workspaceId',
+  requireWorkspaceRole('VIEWER'),
   validateQuery(listQuerySchema),
   controller.listCompanies
 );
@@ -79,6 +81,7 @@ router.get(
 // POST /api/v1/companies/workspace/:workspaceId - Create company
 router.post(
   '/workspace/:workspaceId',
+  requireWorkspaceRole('EDITOR'),
   validateBody(createCompanySchema),
   controller.createCompany
 );

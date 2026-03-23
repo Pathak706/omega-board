@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as controller from './activities.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 import { AppError } from '../../utils/AppError.js';
 import type { Request, Response, NextFunction } from 'express';
 
@@ -75,20 +76,21 @@ const updateActivitySchema = z.object({
 // ============================================================================
 
 // GET /workspace/:workspaceId - List activities
-router.get('/workspace/:workspaceId', controller.listActivities);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listActivities);
 
 // GET /workspace/:workspaceId/schedule - Upcoming calls/meetings
-router.get('/workspace/:workspaceId/schedule', controller.getSchedule);
+router.get('/workspace/:workspaceId/schedule', requireWorkspaceRole('VIEWER'), controller.getSchedule);
 
 // GET /workspace/:workspaceId/daily/:date - Daily worklog
-router.get('/workspace/:workspaceId/daily/:date', controller.getDailyLog);
+router.get('/workspace/:workspaceId/daily/:date', requireWorkspaceRole('VIEWER'), controller.getDailyLog);
 
 // GET /workspace/:workspaceId/metrics - Activity metrics
-router.get('/workspace/:workspaceId/metrics', controller.getActivityMetrics);
+router.get('/workspace/:workspaceId/metrics', requireWorkspaceRole('VIEWER'), controller.getActivityMetrics);
 
 // POST /workspace/:workspaceId - Create activity
 router.post(
   '/workspace/:workspaceId',
+  requireWorkspaceRole('EDITOR'),
   validateBody(createActivitySchema),
   controller.createActivity
 );

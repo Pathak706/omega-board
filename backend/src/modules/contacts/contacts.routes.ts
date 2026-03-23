@@ -3,6 +3,7 @@ import { z } from 'zod';
 import * as controller from './contacts.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
+import { requireWorkspaceRole } from '../../middleware/checkRole.js';
 
 const router = Router();
 
@@ -46,14 +47,15 @@ const updateContactSchema = createContactSchema.partial();
 // ============================================================================
 
 // GET /api/v1/contacts/workspace/:workspaceId - List contacts in workspace
-router.get('/workspace/:workspaceId', controller.listContacts);
+router.get('/workspace/:workspaceId', requireWorkspaceRole('VIEWER'), controller.listContacts);
 
 // GET /api/v1/contacts/workspace/:workspaceId/referrals - List referral contacts
-router.get('/workspace/:workspaceId/referrals', controller.listReferrals);
+router.get('/workspace/:workspaceId/referrals', requireWorkspaceRole('VIEWER'), controller.listReferrals);
 
 // POST /api/v1/contacts/workspace/:workspaceId - Create contact in workspace
 router.post(
   '/workspace/:workspaceId',
+  requireWorkspaceRole('EDITOR'),
   validateBody(createContactSchema),
   controller.createContact
 );
