@@ -1,4 +1,5 @@
 import { prisma } from '../../config/database.js';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../utils/AppError.js';
 import { createPaginationMeta, parsePaginationParams } from '../../utils/response.js';
 import type { CompanyType, CompanyStage } from '@prisma/client';
@@ -15,7 +16,7 @@ export async function listCompanies(
   workspaceId: string,
   filters: ListCompaniesFilters
 ) {
-  const { page, limit, skip } = parsePaginationParams(filters);
+  const { page, limit, skip } = parsePaginationParams(filters as unknown as Record<string, unknown>);
 
   const where: any = {
     workspaceId,
@@ -176,7 +177,7 @@ export async function createCompany(
       commitmentAmount: data.commitmentAmount,
       calledAmount: data.calledAmount,
       tags: data.tags,
-      customFields: data.customFields ?? {},
+      customFields: (data.customFields ?? {}) as Prisma.InputJsonValue,
       ownerId: data.ownerId,
     },
     include: {

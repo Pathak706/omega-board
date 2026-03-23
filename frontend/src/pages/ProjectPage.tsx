@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Loader2, LayoutGrid, Table, GanttChart, Calendar, Eye, Copy, MoreHorizontal, Trash2 } from 'lucide-react';
+import { Plus, Loader2, LayoutGrid, Table, GanttChart, Calendar, Eye, Copy, MoreHorizontal, Trash2, Zap, Users } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { boardsApi, BoardDetails, Item, ItemGroup, Column, UserRole } from '../services/boards';
 import { KanbanView, TableView, TimelineView, ItemDetailModal, CopyBoardModal } from '../components/board';
@@ -15,8 +15,11 @@ import { useWorkspaceMembers } from '../hooks/usePermissions';
 import { useFilters } from '../hooks/useFilters';
 import { ColumnType as FilterColumnType, OPERATORS_WITHOUT_VALUE } from '../types/filters';
 import { cn } from '../lib/utils';
+import AutomationPanel from '../components/automations/AutomationPanel';
+import { useBoardRealtime } from '../hooks/useBoardRealtime';
+import { WorkloadView } from '../components/board/WorkloadView';
 
-type ViewType = 'kanban' | 'table' | 'timeline' | 'calendar';
+type ViewType = 'kanban' | 'table' | 'timeline' | 'calendar' | 'workload';
 
 // Role permission helpers
 const ROLE_LEVELS: Record<UserRole, number> = {
@@ -55,6 +58,7 @@ export function ProjectPage() {
   const [columnSettingsTarget, setColumnSettingsTarget] = useState<Column | null>(null);
   const [showCopyBoardModal, setShowCopyBoardModal] = useState(false);
   const [showBoardMenu, setShowBoardMenu] = useState(false);
+  const [showAutomations, setShowAutomations] = useState(false);
   const [itemToMove, setItemToMove] = useState<Item | null>(null);
 
   // Column management hook
@@ -114,6 +118,23 @@ export function ProjectPage() {
     return Array.from(new Set(options)).filter(Boolean).sort();
   }, [workspaceMembers]);
 
+  // Real-time collaboration — listen for changes from other users
+  const { isConnected: _wsConnected, activeUsers } = useBoardRealtime({
+    boardId: projectId || '',
+    enabled: !!projectId && !!board,
+    handlers: {
+      onItemCreated: () => filterHook.fetchItems(),
+      onItemUpdated: () => filterHook.fetchItems(),
+      onItemDeleted: () => filterHook.fetchItems(),
+      onItemMoved: () => filterHook.fetchItems(),
+      onItemValueUpdated: () => filterHook.fetchItems(),
+      // Group changes are rare — just refetch items which includes group data
+      onGroupCreated: () => filterHook.fetchItems(),
+      onGroupUpdated: () => filterHook.fetchItems(),
+      onGroupDeleted: () => filterHook.fetchItems(),
+    },
+  });
+
   // Load views on mount
   useEffect(() => {
     if (projectId) {
@@ -151,6 +172,7 @@ export function ProjectPage() {
     { id: 'table', name: 'Table', icon: Table },
     { id: 'timeline', name: 'Timeline', icon: GanttChart },
     { id: 'calendar', name: 'Calendar', icon: Calendar },
+    { id: 'workload', name: 'Workload', icon: Users },
   ];
 
   const loadingProgress = useMemo(() => {
@@ -851,6 +873,35 @@ export function ProjectPage() {
             </span>
           )}
         </div>
+        <div className="flex items-center gap-2">
+        {/* Active users */}
+        {activeUsers.length > 0 && (
+          <div className="flex -space-x-2 mr-2">
+            {activeUsers.slice(0, 5).map((u) => {
+              const initials = `${u.firstName?.[0] || ''}${u.lastName?.[0] || ''}`.toUpperCase();
+              return u.avatarUrl ? (
+                <img key={u.userId} src={u.avatarUrl} alt={`${u.firstName} ${u.lastName}`} title={`${u.firstName} ${u.lastName}`} className="w-7 h-7 rounded-full border-2 border-white object-cover" />
+              ) : (
+                <div key={u.userId} title={`${u.firstName} ${u.lastName}`} className="w-7 h-7 rounded-full border-2 border-white bg-indigo-500 flex items-center justify-center">
+                  <span className="text-[10px] font-medium text-white">{initials}</span>
+                </div>
+              );
+            })}
+            {activeUsers.length > 5 && (
+              <div className="w-7 h-7 rounded-full border-2 border-white bg-gray-200 flex items-center justify-center">
+                <span className="text-[10px] font-medium text-gray-600">+{activeUsers.length - 5}</span>
+              </div>
+            )}
+          </div>
+        )}
+        {/* Automate button */}
+        <button
+          onClick={() => setShowAutomations(true)}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+        >
+          <Zap className="h-4 w-4 text-yellow-500" />
+          Automate
+        </button>
         {/* Board Actions Menu */}
         <div className="relative">
           <button
@@ -904,7 +955,17 @@ export function ProjectPage() {
             </>
           )}
         </div>
+        </div>
       </div>
+
+      {/* Automation Panel */}
+      {board && (
+        <AutomationPanel
+          boardId={board.id}
+          isOpen={showAutomations}
+          onClose={() => setShowAutomations(false)}
+        />
+      )}
 
       {/* View Tabs + Saved Views */}
       <div className="flex items-center justify-between mb-4 border-b border-gray-200">
@@ -1322,6 +1383,15 @@ export function ProjectPage() {
               setNewTaskName({ groupId, name: '' });
             }
           }}
+        />
+      )}
+
+      {currentView === 'workload' && loadedViews.has('workload') && (
+        <WorkloadView
+          groups={groups as ItemGroup[]}
+          items={filteredItems}
+          columns={tableColumns as Column[]}
+          onItemClick={(item) => setSelectedItem(item)}
         />
       )}
 

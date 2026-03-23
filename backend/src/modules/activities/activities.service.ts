@@ -139,8 +139,8 @@ export async function getActivityMetrics(workspaceId: string) {
       where: {
         ...baseWhere,
         date: {
-          gte: new Date(new Date().toISOString().split('T')[0]),
-          lte: new Date(new Date().toISOString().split('T')[0] + 'T23:59:59.999Z'),
+          gte: new Date(new Date().toISOString().split('T')[0]!),
+          lte: new Date(new Date().toISOString().split('T')[0]! + 'T23:59:59.999Z'),
         },
       },
     }),

@@ -1,4 +1,5 @@
 import { prisma } from '../../config/database.js';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../utils/AppError.js';
 import { parsePaginationParams, createPaginationMeta } from '../../utils/response.js';
 import type { ProductCategory, ProductSubCategory } from '@prisma/client';
@@ -153,9 +154,9 @@ export async function createProduct(workspaceId: string, userId: string, data: C
       provider: data.provider,
       isActive: data.isActive ?? true,
       commissionRate: data.commissionRate,
-      commissionStructure: data.commissionStructure ?? undefined,
+      commissionStructure: (data.commissionStructure ?? undefined) as Prisma.InputJsonValue | undefined,
       tags: data.tags ?? [],
-      customFields: data.customFields ?? {},
+      customFields: (data.customFields ?? {}) as Prisma.InputJsonValue,
     },
     include: {
       createdBy: { select: { id: true, firstName: true, lastName: true } },
@@ -188,10 +189,10 @@ export async function updateProduct(id: string, data: UpdateProductData) {
       ...(data.provider !== undefined && { provider: data.provider }),
       ...(data.isActive !== undefined && { isActive: data.isActive }),
       ...(data.commissionRate !== undefined && { commissionRate: data.commissionRate }),
-      ...(data.commissionStructure !== undefined && { commissionStructure: data.commissionStructure }),
+      ...(data.commissionStructure !== undefined && { commissionStructure: data.commissionStructure as Prisma.InputJsonValue }),
       ...(data.tags !== undefined && { tags: data.tags }),
-      ...(data.customFields !== undefined && { customFields: data.customFields }),
-    },
+      ...(data.customFields !== undefined && { customFields: data.customFields as Prisma.InputJsonValue }),
+    } as Prisma.ProductUpdateInput,
     include: {
       createdBy: { select: { id: true, firstName: true, lastName: true } },
     },

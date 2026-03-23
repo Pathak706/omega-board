@@ -300,6 +300,21 @@ export function emitToBoardExcept(
   }
 }
 
+// Emit to a specific user (across all their sockets)
+export function emitToUser(
+  userId: string,
+  event: string,
+  data: unknown
+) {
+  if (!io) return;
+  // Find all sockets for this user and emit
+  for (const [, socket] of io.sockets.sockets) {
+    if (socket.data.userId === userId) {
+      (socket as any).emit(event, data);
+    }
+  }
+}
+
 // Convenience methods for common events
 export const boardEvents = {
   itemCreated: (boardId: string, item: any, userId: string) => {
@@ -373,4 +388,4 @@ export function emitToScan(
   (io.to(roomName) as any).emit(event, data);
 }
 
-export default { initializeWebSocket, getIO, emitToBoard, emitToBoardExcept, emitToScan, boardEvents };
+export default { initializeWebSocket, getIO, emitToBoard, emitToBoardExcept, emitToUser, emitToScan, boardEvents };

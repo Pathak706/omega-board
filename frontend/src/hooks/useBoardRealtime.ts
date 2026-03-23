@@ -165,8 +165,15 @@ export function useBoardRealtime({
   const [activeUsers, setActiveUsers] = useState<UserPresence[]>([]);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
-  // Get auth token
+  // Get auth token from Zustand persisted store
   const getToken = useCallback(() => {
+    try {
+      const stored = localStorage.getItem('auth-storage');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return parsed?.state?.accessToken || '';
+      }
+    } catch { /* fallback */ }
     return localStorage.getItem('accessToken') || '';
   }, []);
 

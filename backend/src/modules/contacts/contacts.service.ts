@@ -1,4 +1,5 @@
 import { prisma } from '../../config/database.js';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../utils/AppError.js';
 import { parsePaginationParams, createPaginationMeta } from '../../utils/response.js';
 import { PaginationMeta } from '../../types/api.types.js';
@@ -219,7 +220,7 @@ export async function createContact(
       linkedinUrl: data.linkedinUrl,
       notes: data.notes,
       tags: data.tags ?? [],
-      customFields: data.customFields ?? {},
+      customFields: (data.customFields ?? {}) as Prisma.InputJsonValue,
       companyId: data.companyId,
       ownerId: data.ownerId,
       referredById: data.referredById,
@@ -245,29 +246,30 @@ export async function updateContact(id: string, data: UpdateContactData) {
     throw new AppError('Contact not found', 404);
   }
 
+  const updateData: Record<string, unknown> = {};
+  if (data.firstName !== undefined) updateData.firstName = data.firstName;
+  if (data.lastName !== undefined) updateData.lastName = data.lastName;
+  if (data.email !== undefined) updateData.email = data.email;
+  if (data.phone !== undefined) updateData.phone = data.phone;
+  if (data.title !== undefined) updateData.title = data.title;
+  if (data.type !== undefined) updateData.type = data.type;
+  if (data.status !== undefined) updateData.status = data.status;
+  if (data.source !== undefined) updateData.source = data.source;
+  if (data.leadScore !== undefined) updateData.leadScore = data.leadScore;
+  if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
+  if (data.linkedinUrl !== undefined) updateData.linkedinUrl = data.linkedinUrl;
+  if (data.notes !== undefined) updateData.notes = data.notes;
+  if (data.tags !== undefined) updateData.tags = data.tags;
+  if (data.customFields !== undefined) updateData.customFields = data.customFields as Prisma.InputJsonValue;
+  if (data.companyId !== undefined) updateData.companyId = data.companyId;
+  if (data.ownerId !== undefined) updateData.ownerId = data.ownerId;
+  if (data.referredById !== undefined) updateData.referredById = data.referredById;
+  if (data.portalAccess !== undefined) updateData.portalAccess = data.portalAccess;
+  if (data.customerPortalId !== undefined) updateData.customerPortalId = data.customerPortalId;
+
   const contact = await prisma.contact.update({
     where: { id },
-    data: {
-      ...(data.firstName !== undefined && { firstName: data.firstName }),
-      ...(data.lastName !== undefined && { lastName: data.lastName }),
-      ...(data.email !== undefined && { email: data.email }),
-      ...(data.phone !== undefined && { phone: data.phone }),
-      ...(data.title !== undefined && { title: data.title }),
-      ...(data.type !== undefined && { type: data.type as any }),
-      ...(data.status !== undefined && { status: data.status as any }),
-      ...(data.source !== undefined && { source: data.source as any }),
-      ...(data.leadScore !== undefined && { leadScore: data.leadScore }),
-      ...(data.avatarUrl !== undefined && { avatarUrl: data.avatarUrl }),
-      ...(data.linkedinUrl !== undefined && { linkedinUrl: data.linkedinUrl }),
-      ...(data.notes !== undefined && { notes: data.notes }),
-      ...(data.tags !== undefined && { tags: data.tags }),
-      ...(data.customFields !== undefined && { customFields: data.customFields }),
-      ...(data.companyId !== undefined && { companyId: data.companyId }),
-      ...(data.ownerId !== undefined && { ownerId: data.ownerId }),
-      ...(data.referredById !== undefined && { referredById: data.referredById }),
-      ...(data.portalAccess !== undefined && { portalAccess: data.portalAccess }),
-      ...(data.customerPortalId !== undefined && { customerPortalId: data.customerPortalId }),
-    },
+    data: updateData as Prisma.ContactUpdateInput,
     include: {
       company: {
         select: { id: true, name: true },

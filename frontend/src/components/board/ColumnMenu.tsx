@@ -173,4 +173,10 @@ export const COLUMN_TYPE_INFO: Record<ColumnType, { label: string; icon: string 
   TAGS: { label: 'Tags', icon: '🏷' },
   DEPENDENCY: { label: 'Dependency', icon: '🔀' },
   FILES: { label: 'Files', icon: '📎' },
+  TIME_TRACKING: { label: 'Time Tracking', icon: '⏱' },
+  PRIORITY: { label: 'Priority', icon: '🔥' },
+  CREATION_LOG: { label: 'Creation Log', icon: '📋' },
+  LAST_UPDATED: { label: 'Last Updated', icon: '🕐' },
+  AUTO_NUMBER: { label: 'Auto Number', icon: '🔢' },
+  CONNECT_BOARDS: { label: 'Connect Boards', icon: '🔗' },
 };

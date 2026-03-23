@@ -1,4 +1,5 @@
 import { prisma } from '../../config/database.js';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../utils/AppError.js';
 import { parsePaginationParams, createPaginationMeta } from '../../utils/response.js';
 import type { DealStage, DealType } from '@prisma/client';
@@ -174,7 +175,7 @@ export async function createDeal(
       companyId: data.companyId,
       ownerId: data.ownerId ?? userId,
       tags: data.tags ?? [],
-      customFields: data.customFields ?? {},
+      customFields: (data.customFields ?? {}) as Prisma.InputJsonValue,
     },
     include: {
       company: { select: { id: true, name: true } },
@@ -217,13 +218,15 @@ export async function updateDeal(
     throw new AppError('Deal not found', 404);
   }
 
+  const { expectedClose, actualClose, customFields, ...rest } = data;
   const deal = await prisma.deal.update({
     where: { id },
     data: {
-      ...data,
-      expectedClose: data.expectedClose ? new Date(data.expectedClose) : undefined,
-      actualClose: data.actualClose ? new Date(data.actualClose) : undefined,
-    },
+      ...rest,
+      ...(expectedClose !== undefined && { expectedClose: expectedClose ? new Date(expectedClose) : null }),
+      ...(actualClose !== undefined && { actualClose: actualClose ? new Date(actualClose) : null }),
+      ...(customFields !== undefined && { customFields: customFields as Prisma.InputJsonValue }),
+    } as Prisma.DealUpdateInput,
     include: {
       company: { select: { id: true, name: true } },
       owner: { select: { id: true, firstName: true, lastName: true } },

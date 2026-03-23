@@ -21,6 +21,7 @@ import { InviteAcceptPage } from './pages/InviteAcceptPage';
 import { AnalyticsDashboardPage } from './pages/AnalyticsDashboardPage';
 import { AuditLogPage } from './pages/AuditLogPage';
 import { DiaryScanPage } from './pages/DiaryScanPage';
+import { PublicFormPage } from './pages/PublicFormPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
@@ -48,6 +49,9 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <Routes>
+      {/* Public form - standalone, no auth required */}
+      <Route path="/form/:slug" element={<PublicFormPage />} />
+
       <Route
         element={
           <PublicRoute>

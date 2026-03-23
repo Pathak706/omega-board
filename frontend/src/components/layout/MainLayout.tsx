@@ -28,6 +28,10 @@ import { useAuthStore } from '../../store/authStore';
 import { authApi } from '../../services/auth';
 import { workspacesApi, Workspace } from '../../services/workspaces';
 import { boardsApi, Board } from '../../services/boards';
+import NotificationBell from '../notifications/NotificationBell';
+import { useGlobalNotifications } from '../../hooks/useGlobalNotifications';
+import { useKeyboardShortcuts, Shortcut } from '../../hooks/useKeyboardShortcuts';
+import { ShortcutsCheatsheet } from './ShortcutsCheatsheet';
 import { cn } from '../../lib/utils';
 import { BoardSearch } from './BoardSearch';
 
@@ -43,8 +47,23 @@ export function MainLayout() {
   const [formData, setFormData] = useState({ name: '', description: '' });
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(new Set());
   const [workspaceBoards, setWorkspaceBoards] = useState<Record<string, Board[]>>({});
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+
+  // Global WebSocket listener for real-time notifications
+  useGlobalNotifications();
+
+  // Keyboard shortcuts
+  const shortcuts: Shortcut[] = [
+    { key: 'b', meta: true, label: 'Go to Dashboard', category: 'Navigation', action: () => navigate('/dashboard') },
+    { key: '.', meta: true, label: 'Toggle Sidebar', category: 'Navigation', action: () => setSidebarCollapsed((p) => !p) },
+    { key: 'k', meta: true, label: 'Quick Search (boards)', category: 'Navigation', action: () => { /* TODO: open search */ } },
+    { key: '/', shift: true, label: 'Show Shortcuts', category: 'System', action: () => setShowShortcuts(true) },
+    { key: 'Escape', label: 'Close Dialog / Sidebar', category: 'System', action: () => { setShowShortcuts(false); setSidebarOpen(false); } },
+    { key: 'n', meta: true, shift: true, label: 'New Board', category: 'Board', action: () => setShowCreateModal(true) },
+  ];
+  useKeyboardShortcuts(shortcuts);
   const { user, logout } = useAuthStore();
   const isAdmin = user?.isAdmin === true;
 
@@ -517,13 +536,17 @@ export function MainLayout() {
       {/* Main content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
-        <header className="h-16 bg-white border-b border-gray-200 flex items-center px-4 lg:px-6">
+        <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 lg:px-6">
           <button
             onClick={() => setSidebarOpen(true)}
             className="lg:hidden p-2 -ml-2 rounded-lg hover:bg-gray-100"
           >
             <Menu className="h-5 w-5" />
           </button>
+          <div className="flex-1" />
+          <div className="flex items-center gap-2">
+            <NotificationBell />
+          </div>
         </header>
 
         {/* Page content */}
@@ -531,6 +554,9 @@ export function MainLayout() {
           <Outlet />
         </main>
       </div>
+
+      {/* Keyboard Shortcuts Cheatsheet */}
+      <ShortcutsCheatsheet shortcuts={shortcuts} isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (

@@ -54,6 +54,21 @@ model User {
   sentInvites        Invite[]
   dashboards         Dashboard[]        @relation("DashboardCreator")
 
+  // Notification relations
+  notifications          Notification[]          @relation("NotificationRecipient")
+  triggeredNotifications Notification[]          @relation("NotificationActor")
+  notificationPrefs      NotificationPreference[] @relation("NotificationPreferences")
+
+  // Automation relations
+  createdAutomations     Automation[]            @relation("AutomationCreator")
+
+  // Form relations
+  createdForms           Form[]                  @relation("FormCreator")
+
+  // Integration & Webhook relations
+  createdIntegrations    Integration[]           @relation("IntegrationCreator")
+  createdWebhooks        Webhook[]               @relation("WebhookCreator")
+
   // CRM relations
   ownedContacts      Contact[]          @relation("ContactOwner")
   createdContacts    Contact[]          @relation("ContactCreator")
@@ -116,6 +131,8 @@ model Workspace {
   migrationJobs  MigrationJob[]
   invites        Invite[]
   dashboards     Dashboard[]
+  forms          Form[]
+  integrations   Integration[]
 
   // CRM relations
   contacts       Contact[]
@@ -264,6 +281,9 @@ model Board {
   columnPreferences UserColumnPreference[]
   views             BoardView[]
   permissions       BoardPermission[]
+  automations       Automation[]
+  forms             Form[]
+  webhooks          Webhook[]
 
   @@index([workspaceId])
   @@index([creatorId])
@@ -370,6 +390,12 @@ enum ColumnType {
   FILES          // File attachments
   FORMULA        // Calculated field (future)
   MIRROR         // Mirror from linked item (future)
+  TIME_TRACKING  // Start/stop timer with duration tracking
+  CREATION_LOG   // Read-only: auto-populated creation timestamp + creator
+  LAST_UPDATED   // Read-only: auto-populated last update timestamp + updater
+  AUTO_NUMBER    // Read-only: sequential auto-increment per board
+  PRIORITY       // Priority level (Critical/High/Medium/Low) with colored labels
+  CONNECT_BOARDS // Cross-board item linking
 }
 
 // ============================================================================
@@ -610,6 +636,244 @@ model ActivityLog {
   @@index([userId])
   @@index([createdAt])
   @@map("activity_logs")
+}
+
+// ============================================================================
+// NOTIFICATIONS
+// ============================================================================
+
+// Notification: In-app notifications for user actions (mentions, assignments, status changes, due dates)
+model Notification {
+  id          String             @id @default(cuid())
+  userId      String             @map("user_id")       // Recipient
+  actorId     String?            @map("actor_id")       // Who triggered it (null for system notifications)
+  type        NotificationType
+  title       String
+  body        String?
+  // Contextual references
+  boardId     String?            @map("board_id")
+  itemId      String?            @map("item_id")
+  commentId   String?            @map("comment_id")
+  // State
+  isRead      Boolean            @default(false) @map("is_read")
+  readAt      DateTime?          @map("read_at")
+  // Metadata (extra context like column name, old/new values)
+  metadata    Json               @default("{}")
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  user  User  @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  MENTION            // @mentioned in a comment
+  ASSIGNMENT         // Assigned to an item (via People column)
+  UNASSIGNMENT       // Removed from an item
+  STATUS_CHANGE      // Status column changed on assigned/watched item
+  DUE_DATE_APPROACHING // Due date is within 24 hours
+  DUE_DATE_PASSED    // Due date has passed
+  COMMENT_REPLY      // Reply to your comment
+  COMMENT_ON_ITEM    // New comment on an item you're assigned to
+  ITEM_CREATED       // New item created in a board you own
+}
+
+// NotificationPreference: Per-user opt-in/out by notification type
+model NotificationPreference {
+  id          String           @id @default(cuid())
+  userId      String           @map("user_id")
+  type        NotificationType
+  inApp       Boolean          @default(true)  @map("in_app")
+  email       Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  user User @relation("NotificationPreferences", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@map("notification_preferences")
+}
+
+// ============================================================================
+// AUTOMATIONS
+// ============================================================================
+
+// Automation: A trigger → condition → action rule on a board
+model Automation {
+  id              String   @id @default(cuid())
+  boardId         String   @map("board_id")
+  name            String
+  description     String?
+  isActive        Boolean  @default(true) @map("is_active")
+
+  // Trigger: what fires this automation
+  triggerType     AutomationTrigger @map("trigger_type")
+  triggerConfig   Json              @default("{}") @map("trigger_config")
+  // e.g. { "columnId": "col_status", "value": "Done" }
+  // e.g. { "schedule": "0 9 * * 1" } for cron
+
+  // Conditions: optional filters (AND logic)
+  conditions      Json    @default("[]")
+  // e.g. [{"columnId":"col_person","op":"eq","value":"user-id"}]
+
+  // Actions: what to do when triggered
+  actions         Json    @default("[]")
+  // e.g. [{"type":"notify","config":{"userIds":["..."],"message":"Task done!"}}]
+  // e.g. [{"type":"change_status","config":{"columnId":"...","value":"Done"}}]
+
+  executionCount  Int     @default(0) @map("execution_count")
+  lastExecutedAt  DateTime? @map("last_executed_at")
+  createdById     String  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  board     Board  @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy User   @relation("AutomationCreator", fields: [createdById], references: [id])
+  logs      AutomationLog[]
+
+  @@index([boardId, isActive])
+  @@index([triggerType])
+  @@map("automations")
+}
+
+// AutomationLog: Execution history for automations
+model AutomationLog {
+  id            String   @id @default(cuid())
+  automationId  String   @map("automation_id")
+  itemId        String?  @map("item_id")
+  status        AutomationLogStatus @default(SUCCESS)
+  triggerData   Json     @default("{}") @map("trigger_data")
+  actionResults Json     @default("[]") @map("action_results")
+  errorMessage  String?  @map("error_message")
+  executedAt    DateTime @default(now()) @map("executed_at")
+
+  automation Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@index([automationId, executedAt])
+  @@map("automation_logs")
+}
+
+enum AutomationTrigger {
+  STATUS_CHANGE       // When a status column changes
+  ITEM_CREATED        // When a new item is created
+  PERSON_ASSIGNED     // When someone is assigned
+  DATE_ARRIVED        // When a date column reaches today
+  COLUMN_CHANGED      // When any column value changes
+  ITEM_MOVED_TO_GROUP // When item moves to a specific group
+}
+
+enum AutomationLogStatus {
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+// ============================================================================
+// FORMS (WorkForms)
+// ============================================================================
+
+// Form: A public-facing form that creates items on a board
+model Form {
+  id              String    @id @default(cuid())
+  boardId         String    @map("board_id")
+  workspaceId     String    @map("workspace_id")
+  slug            String    @unique         // Public URL slug
+  name            String
+  description     String?
+  // Branding
+  logoUrl         String?   @map("logo_url")
+  headerColor     String    @default("#6366f1") @map("header_color")
+  submitLabel     String    @default("Submit") @map("submit_label")
+  successMessage  String    @default("Thank you! Your response has been recorded.") @map("success_message")
+  // Settings
+  isActive        Boolean   @default(true) @map("is_active")
+  requiresAuth    Boolean   @default(false) @map("requires_auth")    // Require login to submit
+  targetGroupId   String?   @map("target_group_id") // Which group to create items in
+  // Questions: maps form fields to board columns
+  // [{ id, columnId, label, required, helpText, order }]
+  fields          Json      @default("[]")
+  // Stats
+  submissionCount Int       @default(0) @map("submission_count")
+  lastSubmittedAt DateTime? @map("last_submitted_at")
+  createdById     String    @map("created_by_id")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  board       Board          @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   User           @relation("FormCreator", fields: [createdById], references: [id])
+  submissions FormSubmission[]
+
+  @@index([boardId])
+  @@index([workspaceId])
+  @@index([slug])
+  @@map("forms")
+}
+
+// FormSubmission: Record of each form submission
+model FormSubmission {
+  id        String   @id @default(cuid())
+  formId    String   @map("form_id")
+  itemId    String?  @map("item_id")  // The created board item
+  data      Json     @default("{}")    // Raw submitted data
+  submitterEmail String? @map("submitter_email")
+  submitterName  String? @map("submitter_name")
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  form Form @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@index([formId, createdAt])
+  @@map("form_submissions")
+}
+
+// ============================================================================
+// INTEGRATIONS & WEBHOOKS
+// ============================================================================
+
+// Integration: OAuth tokens for third-party services (Slack, Gmail, etc.)
+model Integration {
+  id              String   @id @default(cuid())
+  workspaceId     String   @map("workspace_id")
+  provider        String                 // slack, gmail, google_calendar, github
+  accessToken     String   @map("access_token")  // encrypted
+  refreshToken    String?  @map("refresh_token")  // encrypted
+  tokenExpiresAt  DateTime? @map("token_expires_at")
+  scopes          String[] @default([])
+  metadata        Json     @default("{}") // provider-specific config
+  createdById     String   @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation("IntegrationCreator", fields: [createdById], references: [id])
+
+  @@unique([workspaceId, provider])
+  @@index([workspaceId])
+  @@map("integrations")
+}
+
+// Webhook: Outbound webhook subscriptions on boards
+model Webhook {
+  id         String   @id @default(cuid())
+  boardId    String   @map("board_id")
+  url        String                    // Target URL
+  eventType  String   @map("event_type")  // item_created, status_changed, etc.
+  secret     String?                    // HMAC signing secret
+  isActive   Boolean  @default(true) @map("is_active")
+  config     Json     @default("{}")    // Filters: { columnId, value }
+  createdById String  @map("created_by_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  board     Board @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  createdBy User  @relation("WebhookCreator", fields: [createdById], references: [id])
+
+  @@index([boardId, isActive])
+  @@map("webhooks")
 }
 
 // ============================================================================

@@ -27,6 +27,12 @@ const SAFE_TYPE_CONVERSIONS: Record<ColumnType, ColumnType[]> = {
   FILES: [],
   FORMULA: [],
   MIRROR: [],
+  TIME_TRACKING: ['NUMBER', 'TEXT'],
+  CREATION_LOG: [],
+  LAST_UPDATED: [],
+  AUTO_NUMBER: ['NUMBER', 'TEXT'],
+  PRIORITY: ['STATUS', 'TEXT', 'DROPDOWN'],
+  CONNECT_BOARDS: [],
 };
 
 // Types that may lose data when converted
@@ -49,6 +55,12 @@ const LOSSY_CONVERSIONS: Record<ColumnType, ColumnType[]> = {
   FILES: [],
   FORMULA: [],
   MIRROR: [],
+  TIME_TRACKING: ['NUMBER', 'TEXT'],
+  CREATION_LOG: [],
+  LAST_UPDATED: [],
+  AUTO_NUMBER: ['NUMBER', 'TEXT'],
+  PRIORITY: ['STATUS', 'TEXT'],
+  CONNECT_BOARDS: [],
 };
 
 export function canChangeType(fromType: ColumnType, toType: ColumnType): boolean {

@@ -42,6 +42,12 @@ export const OPERATORS_BY_TYPE: Record<ColumnType, FilterOperator[]> = {
   FILES: ['isEmpty', 'isNotEmpty'],
   FORMULA: ['equals', 'notEquals', 'contains', 'isEmpty', 'isNotEmpty'],
   MIRROR: ['equals', 'notEquals', 'contains', 'isEmpty', 'isNotEmpty'],
+  TIME_TRACKING: ['gt', 'gte', 'lt', 'lte', 'isEmpty', 'isNotEmpty'],
+  CREATION_LOG: ['before', 'after', 'between', 'isEmpty', 'isNotEmpty'],
+  LAST_UPDATED: ['before', 'after', 'between', 'isEmpty', 'isNotEmpty'],
+  AUTO_NUMBER: ['equals', 'notEquals', 'gt', 'gte', 'lt', 'lte'],
+  PRIORITY: ['equals', 'notEquals', 'in', 'notIn', 'isEmpty', 'isNotEmpty'],
+  CONNECT_BOARDS: ['includes', 'notIncludes', 'isEmpty', 'isNotEmpty'],
 };
 
 // Human-readable operator labels

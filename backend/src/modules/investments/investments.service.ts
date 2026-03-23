@@ -1,4 +1,5 @@
 import { prisma } from '../../config/database.js';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../utils/AppError.js';
 import { parsePaginationParams, createPaginationMeta } from '../../utils/response.js';
 import type { InvestmentStatus } from '@prisma/client';
@@ -176,7 +177,7 @@ export async function createInvestment(workspaceId: string, userId: string, data
       maturityDate: data.maturityDate ? new Date(data.maturityDate) : undefined,
       notes: data.notes,
       reference: data.reference,
-      customFields: data.customFields ?? {},
+      customFields: (data.customFields ?? {}) as Prisma.InputJsonValue,
     },
     include: investmentIncludes,
   });
@@ -210,8 +211,8 @@ export async function updateInvestment(id: string, data: UpdateInvestmentData) {
       ...(data.maturityDate !== undefined && { maturityDate: new Date(data.maturityDate) }),
       ...(data.notes !== undefined && { notes: data.notes }),
       ...(data.reference !== undefined && { reference: data.reference }),
-      ...(data.customFields !== undefined && { customFields: data.customFields }),
-    },
+      ...(data.customFields !== undefined && { customFields: data.customFields as Prisma.InputJsonValue }),
+    } as Prisma.InvestmentUpdateInput,
     include: investmentIncludes,
   });
 

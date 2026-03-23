@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   BookOpen, Phone, Video, Mail, StickyNote, ClipboardList, MapPin,
-  Plus, Check, X, Loader2, Calendar, Clock, Users, TrendingUp,
+  Plus, X, Loader2, Calendar, Clock, Users, TrendingUp,
   ChevronRight, CheckCircle2, Circle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';

@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { 
-  Plus, Settings, Trash2, Loader2, BarChart3, PieChart, LineChart, 
-  Lock, Globe, ArrowLeft, X, GripVertical
+import {
+  Plus, Settings, Trash2, Loader2, BarChart3, PieChart, LineChart,
+  Lock, Globe, ArrowLeft, X, GripVertical, Download
 } from 'lucide-react';
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd';
 import toast from 'react-hot-toast';
@@ -414,6 +414,34 @@ export function AnalyticsDashboardPage() {
             Add Widget
           </button>
           <button
+            onClick={() => {
+              // Print the dashboard area as PDF
+              const printArea = document.getElementById('dashboard-content');
+              if (printArea) {
+                const printWindow = window.open('', '_blank');
+                if (printWindow) {
+                  printWindow.document.write(`
+                    <html><head><title>${dashboard.name}</title>
+                    <style>body{font-family:system-ui;padding:24px}h1{font-size:24px;margin-bottom:8px}
+                    .widget{border:1px solid #e5e7eb;border-radius:8px;padding:16px;margin-bottom:16px;break-inside:avoid}
+                    canvas{max-width:100%!important;height:auto!important}</style></head>
+                    <body><h1>${dashboard.name}</h1>
+                    <p style="color:#6b7280">${dashboard.description || ''}</p>
+                    <p style="color:#9ca3af;font-size:12px">Exported ${new Date().toLocaleDateString()}</p>
+                    <hr style="margin:16px 0"/>
+                    ${printArea.innerHTML}</body></html>
+                  `);
+                  printWindow.document.close();
+                  setTimeout(() => { printWindow.print(); }, 500);
+                }
+              }
+            }}
+            className="btn-ghost"
+            title="Export as PDF"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+          <button
             onClick={() => setShowEditDashboard(true)}
             className="btn-ghost"
           >
@@ -437,6 +465,7 @@ export function AnalyticsDashboardPage() {
                 <div
                   ref={provided.innerRef}
                   {...provided.droppableProps}
+                  id="dashboard-content"
                   className="grid grid-cols-12 gap-4 auto-rows-[200px]"
                 >
                   {(dashboard.widgets || []).map((widget, index) => (

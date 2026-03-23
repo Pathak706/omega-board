@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Camera, Upload, Loader2, AlertTriangle, CheckCircle, X,
-  FileText, ChevronRight, RotateCcw, Sparkles, HelpCircle, SkipForward,
+  ChevronRight, RotateCcw, Sparkles, HelpCircle, SkipForward,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { diaryScanApi, ScanDecision } from '../services/diaryScan';
@@ -29,9 +29,6 @@ interface FeedItem {
 }
 
 type PageMode = 'upload' | 'processing' | 'decisions' | 'done';
-
-const formatCurrency = (n: number) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
 
 // ============================================================================
 // FEED ITEM COMPONENT

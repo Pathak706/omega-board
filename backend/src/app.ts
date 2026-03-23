@@ -39,6 +39,10 @@ import productsRouter from './modules/products/products.routes.js';
 import investmentsRouter from './modules/investments/investments.routes.js';
 import serviceTasksRouter from './modules/service-tasks/service-tasks.routes.js';
 import diaryScanRouter from './modules/diary-scan/diary-scan.routes.js';
+import notificationsRouter from './modules/notifications/notifications.routes.js';
+import automationsRouter from './modules/automations/automations.routes.js';
+import formsRouter from './modules/forms/forms.routes.js';
+import webhooksRouter from './modules/webhooks/webhooks.routes.js';
 
 const app: Express = express();
 
@@ -168,6 +172,18 @@ app.use('/api/v1/invites', invitesRouter);
 
 // Dashboards
 app.use('/api/v1/dashboards', dashboardsRouter);
+
+// Notifications
+app.use('/api/v1/notifications', notificationsRouter);
+
+// Automations
+app.use('/api/v1/automations', automationsRouter);
+
+// Forms (public + admin)
+app.use('/api/v1/forms', formsRouter);
+
+// Webhooks (outbound)
+app.use('/api/v1/webhooks', webhooksRouter);
 
 // CRM
 app.use('/api/v1/contacts', contactsRouter);

@@ -21,7 +21,13 @@ export type ColumnType =
   | 'DROPDOWN'
   | 'TAGS'
   | 'DEPENDENCY'
-  | 'FILES';
+  | 'FILES'
+  | 'TIME_TRACKING'
+  | 'CREATION_LOG'
+  | 'LAST_UPDATED'
+  | 'AUTO_NUMBER'
+  | 'PRIORITY'
+  | 'CONNECT_BOARDS';
 
 export interface StatusLabel {
   id: string;

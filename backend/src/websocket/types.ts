@@ -74,6 +74,10 @@ export interface ServerToClientEvents {
   'comment:updated': (data: CommentEventPayload) => void;
   'comment:deleted': (data: { boardId: string; itemId: string; commentId: string }) => void;
 
+  // Notification events
+  'notification:new': (data: unknown) => void;
+  'notification:unreadCount': (data: { count: number }) => void;
+
   // Diary Scan agent events
   'scan:agentStatus': (data: ScanAgentStatusPayload) => void;
   'scan:entityCreated': (data: ScanEntityCreatedPayload) => void;

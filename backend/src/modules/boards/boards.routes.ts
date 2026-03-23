@@ -51,4 +51,23 @@ router.post('/:id/sync-subitems', validateParams(idParamSchema), requireBoardRol
 // POST /api/v1/boards/:id/copy - Copy board to another workspace (VIEWER+ on source, EDITOR+ on target)
 router.post('/:id/copy', validateParams(idParamSchema), controller.copyBoardToWorkspace);
 
+// ============================================================================
+// TEMPLATES
+// ============================================================================
+
+// GET /api/v1/boards/templates/:workspaceId - List templates (user-saved + built-in)
+router.get('/templates/:workspaceId', controller.getTemplates);
+
+// POST /api/v1/boards/:id/save-as-template - Save board as template
+router.post('/:id/save-as-template', validateParams(idParamSchema), controller.saveAsTemplate);
+
+// POST /api/v1/boards/templates/:workspaceId/create - Create board from user template
+router.post('/templates/:workspaceId/create', controller.createFromTemplate);
+
+// POST /api/v1/boards/templates/:workspaceId/create-built-in - Create board from built-in template
+router.post('/templates/:workspaceId/create-built-in', controller.createFromBuiltInTemplate);
+
+// DELETE /api/v1/boards/templates/:id - Delete a saved template
+router.delete('/templates/:id', controller.deleteTemplate);
+
 export default router;

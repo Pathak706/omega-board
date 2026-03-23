@@ -1,15 +1,30 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Plus, FolderKanban, Users, Calendar, ArrowRight, Loader2 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../store/authStore';
 import { workspacesApi } from '../services/workspaces';
+import { OnboardingWizard } from '../components/onboarding/OnboardingWizard';
 
 export function DashboardPage() {
   const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+
+  // Check if user needs onboarding (no workspaces yet)
+  useEffect(() => {
+    const hasSeenOnboarding = localStorage.getItem('omega-onboarding-complete');
+    if (hasSeenOnboarding) return;
+
+    workspacesApi.list().then((res) => {
+      const workspaces = res.data?.workspaces || [];
+      if (workspaces.length === 0) {
+        setShowOnboarding(true);
+      }
+    }).catch(() => { /* ignore */ });
+  }, []);
   const [formData, setFormData] = useState({ name: '', description: '' });
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
@@ -46,6 +61,16 @@ export function DashboardPage() {
   ];
 
   return (
+    <>
+    {showOnboarding && (
+      <OnboardingWizard
+        userName={user?.firstName || 'there'}
+        onComplete={() => {
+          setShowOnboarding(false);
+          localStorage.setItem('omega-onboarding-complete', 'true');
+        }}
+      />
+    )}
     <div className="max-w-7xl mx-auto">
       {/* Header */}
       <div className="mb-8">
@@ -161,5 +186,6 @@ export function DashboardPage() {
         </div>
       )}
     </div>
+    </>
   );
 }

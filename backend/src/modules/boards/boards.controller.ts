@@ -114,3 +114,96 @@ export const copyBoardToWorkspace = asyncHandler(
     return sendCreated(res, { board });
   }
 );
+
+// ============================================================================
+// TEMPLATES
+// ============================================================================
+
+export const getTemplates = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { workspaceId } = req.params;
+    const userId = req.user!.userId;
+    const templates = await boardService.getTemplates(workspaceId!, userId);
+    return sendSuccess(res, { templates, builtIn: boardService.BUILT_IN_TEMPLATES });
+  }
+);
+
+export const saveAsTemplate = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const userId = req.user!.userId;
+    const { name } = req.body;
+    const template = await boardService.saveAsTemplate(id!, userId, name);
+    return sendCreated(res, template);
+  }
+);
+
+export const createFromTemplate = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { workspaceId } = req.params;
+    const userId = req.user!.userId;
+    const { templateId, name } = req.body;
+    const board = await boardService.createFromTemplate(templateId, workspaceId!, userId, name);
+    return sendCreated(res, board);
+  }
+);
+
+export const createFromBuiltInTemplate = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { workspaceId } = req.params;
+    const userId = req.user!.userId;
+    const { templateIndex, name } = req.body;
+
+    const template = boardService.BUILT_IN_TEMPLATES[templateIndex];
+    if (!template) {
+      return res.status(400).json({ success: false, error: { code: 'BAD_REQUEST', message: 'Invalid template index' } });
+    }
+
+    // Create board
+    const board = await boardService.createBoard(workspaceId!, userId, {
+      name: name || template.name,
+      description: template.description,
+      color: template.color,
+      isTemplate: false,
+    });
+
+    // Add columns
+    const { prisma } = await import('../../config/database.js');
+    for (let i = 0; i < template.columns.length; i++) {
+      const col = template.columns[i]!;
+      await prisma.column.create({
+        data: {
+          boardId: board.id,
+          title: col.title,
+          type: col.type,
+          position: i,
+          settings: (col as any).settings || {},
+        },
+      });
+    }
+
+    // Add groups
+    for (let i = 0; i < template.groups.length; i++) {
+      await prisma.itemGroup.create({
+        data: {
+          boardId: board.id,
+          name: template.groups[i]!,
+          position: i,
+          color: ['#579bfc', '#00c875', '#fdab3d', '#a25ddc', '#ff642e'][i % 5]!,
+        },
+      });
+    }
+
+    const fullBoard = await boardService.getBoardById(board.id, userId);
+    return sendCreated(res, fullBoard);
+  }
+);
+
+export const deleteTemplate = asyncHandler(
+  async (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    const userId = req.user!.userId;
+    await boardService.deleteTemplate(id!, userId);
+    return sendNoContent(res);
+  }
+);

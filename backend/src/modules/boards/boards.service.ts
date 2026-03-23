@@ -619,3 +619,372 @@ export async function searchBoards(query: string, userId: string) {
 
   return boards;
 }
+
+// ============================================================================
+// BOARD TEMPLATES
+// ============================================================================
+
+export async function getTemplates(workspaceId: string, userId: string) {
+  // Verify workspace access
+  const member = await prisma.workspaceMember.findUnique({
+    where: { userId_workspaceId: { userId, workspaceId } },
+  });
+  if (!member) throw new AppError('Access denied', 403);
+
+  return prisma.board.findMany({
+    where: { workspaceId, isTemplate: true, deletedAt: null },
+    include: {
+      columns: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+      groups: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+      _count: { select: { items: true } },
+    },
+    orderBy: { name: 'asc' },
+  });
+}
+
+export async function saveAsTemplate(boardId: string, userId: string, templateName?: string) {
+  const board = await getBoardById(boardId, userId);
+
+  // Mark the board as a template (or create a copy as template)
+  const template = await prisma.board.create({
+    data: {
+      name: templateName || `${board.name} (Template)`,
+      description: board.description,
+      color: board.color,
+      icon: board.icon,
+      workspaceId: board.workspaceId,
+      creatorId: userId,
+      isTemplate: true,
+      position: 0,
+    },
+  });
+
+  // Copy columns
+  for (const col of board.columns) {
+    await prisma.column.create({
+      data: {
+        boardId: template.id,
+        title: col.title,
+        type: col.type,
+        position: col.position,
+        width: col.width,
+        isRequired: col.isRequired,
+        settings: col.settings as object,
+      },
+    });
+  }
+
+  // Copy groups (structure only, no items)
+  for (const group of board.groups) {
+    await prisma.itemGroup.create({
+      data: {
+        boardId: template.id,
+        name: group.name,
+        color: group.color,
+        position: group.position,
+      },
+    });
+  }
+
+  return getBoardById(template.id, userId);
+}
+
+export async function createFromTemplate(
+  templateId: string,
+  workspaceId: string,
+  userId: string,
+  boardName: string
+) {
+  const template = await prisma.board.findFirst({
+    where: { id: templateId, isTemplate: true, deletedAt: null },
+    include: {
+      columns: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+      groups: { where: { deletedAt: null }, orderBy: { position: 'asc' } },
+    },
+  });
+  if (!template) throw new AppError('Template not found', 404);
+
+  // Verify target workspace access
+  const member = await prisma.workspaceMember.findUnique({
+    where: { userId_workspaceId: { userId, workspaceId } },
+  });
+  if (!member || member.role === 'VIEWER') throw new AppError('Insufficient permissions', 403);
+
+  // Create new board from template
+  const newBoard = await prisma.board.create({
+    data: {
+      name: boardName,
+      description: template.description,
+      color: template.color,
+      icon: template.icon,
+      workspaceId,
+      creatorId: userId,
+      position: 0,
+    },
+  });
+
+  // Copy columns
+  for (const col of template.columns) {
+    await prisma.column.create({
+      data: {
+        boardId: newBoard.id,
+        title: col.title,
+        type: col.type,
+        position: col.position,
+        width: col.width,
+        isRequired: col.isRequired,
+        settings: col.settings as object,
+      },
+    });
+  }
+
+  // Copy groups
+  for (const group of template.groups) {
+    await prisma.itemGroup.create({
+      data: {
+        boardId: newBoard.id,
+        name: group.name,
+        color: group.color,
+        position: group.position,
+      },
+    });
+  }
+
+  return getBoardById(newBoard.id, userId);
+}
+
+export async function deleteTemplate(templateId: string, userId: string) {
+  const template = await prisma.board.findFirst({
+    where: { id: templateId, isTemplate: true, deletedAt: null },
+  });
+  if (!template) throw new AppError('Template not found', 404);
+
+  const member = await prisma.workspaceMember.findUnique({
+    where: { userId_workspaceId: { userId, workspaceId: template.workspaceId } },
+  });
+  if (!member || !['OWNER', 'ADMIN'].includes(member.role)) {
+    throw new AppError('Insufficient permissions', 403);
+  }
+
+  await prisma.board.update({
+    where: { id: templateId },
+    data: { deletedAt: new Date() },
+  });
+}
+
+// Built-in templates for operations, funnels, and team coordination
+export const BUILT_IN_TEMPLATES = [
+  {
+    name: 'Sales Pipeline',
+    description: 'Track leads through your sales funnel from first contact to close',
+    color: '#00c875',
+    groups: ['New Leads', 'Qualified', 'Proposal Sent', 'Negotiation', 'Closed Won', 'Closed Lost'],
+    columns: [
+      { title: 'Owner', type: 'PEOPLE' as const },
+      { title: 'Stage', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'New', color: '#c4c4c4' },
+        { id: 's2', label: 'Qualified', color: '#579bfc' },
+        { id: 's3', label: 'Proposal', color: '#fdab3d' },
+        { id: 's4', label: 'Negotiation', color: '#a25ddc' },
+        { id: 's5', label: 'Won', color: '#00c875' },
+        { id: 's6', label: 'Lost', color: '#e2445c' },
+      ]}},
+      { title: 'Deal Value', type: 'NUMBER' as const },
+      { title: 'Company', type: 'TEXT' as const },
+      { title: 'Contact Email', type: 'EMAIL' as const },
+      { title: 'Expected Close', type: 'DATE' as const },
+      { title: 'Priority', type: 'PRIORITY' as const, settings: { labels: [
+        { id: 'p1', label: 'Hot', color: '#e2445c' },
+        { id: 'p2', label: 'Warm', color: '#fdab3d' },
+        { id: 'p3', label: 'Cold', color: '#579bfc' },
+      ]}},
+      { title: 'Source', type: 'DROPDOWN' as const, settings: { options: [
+        { id: 'o1', label: 'Referral' },
+        { id: 'o2', label: 'Website' },
+        { id: 'o3', label: 'Cold Outreach' },
+        { id: 'o4', label: 'Event' },
+        { id: 'o5', label: 'Social Media' },
+      ]}},
+      { title: 'Notes', type: 'LONG_TEXT' as const },
+    ],
+  },
+  {
+    name: 'Project Tracker',
+    description: 'Plan and track project deliverables, deadlines, and team assignments',
+    color: '#579bfc',
+    groups: ['Backlog', 'In Progress', 'Review', 'Done'],
+    columns: [
+      { title: 'Assignee', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'To Do', color: '#c4c4c4' },
+        { id: 's2', label: 'Working', color: '#fdab3d' },
+        { id: 's3', label: 'Review', color: '#579bfc' },
+        { id: 's4', label: 'Done', color: '#00c875' },
+        { id: 's5', label: 'Blocked', color: '#e2445c' },
+      ]}},
+      { title: 'Timeline', type: 'TIMELINE' as const },
+      { title: 'Priority', type: 'PRIORITY' as const, settings: { labels: [
+        { id: 'p1', label: 'Critical', color: '#e2445c' },
+        { id: 'p2', label: 'High', color: '#fdab3d' },
+        { id: 'p3', label: 'Medium', color: '#579bfc' },
+        { id: 'p4', label: 'Low', color: '#c4c4c4' },
+      ]}},
+      { title: 'Effort (hrs)', type: 'NUMBER' as const },
+      { title: 'Time Tracked', type: 'TIME_TRACKING' as const },
+      { title: 'Tags', type: 'TAGS' as const },
+    ],
+  },
+  {
+    name: 'Marketing Funnel',
+    description: 'Plan campaigns, track content, and measure marketing activities',
+    color: '#a25ddc',
+    groups: ['Ideas', 'Planned', 'In Production', 'Published', 'Measuring'],
+    columns: [
+      { title: 'Owner', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'Idea', color: '#c4c4c4' },
+        { id: 's2', label: 'Approved', color: '#579bfc' },
+        { id: 's3', label: 'In Progress', color: '#fdab3d' },
+        { id: 's4', label: 'Live', color: '#00c875' },
+      ]}},
+      { title: 'Channel', type: 'DROPDOWN' as const, settings: { options: [
+        { id: 'o1', label: 'Email' },
+        { id: 'o2', label: 'Social Media' },
+        { id: 'o3', label: 'Blog/SEO' },
+        { id: 'o4', label: 'Paid Ads' },
+        { id: 'o5', label: 'Webinar' },
+        { id: 'o6', label: 'Events' },
+      ]}},
+      { title: 'Publish Date', type: 'DATE' as const },
+      { title: 'Budget', type: 'NUMBER' as const },
+      { title: 'Campaign Link', type: 'URL' as const },
+      { title: 'Brief', type: 'LONG_TEXT' as const },
+    ],
+  },
+  {
+    name: 'Sprint Board',
+    description: 'Agile sprint planning with story points and velocity tracking',
+    color: '#ff642e',
+    groups: ['Sprint Backlog', 'In Dev', 'Code Review', 'QA', 'Done'],
+    columns: [
+      { title: 'Assignee', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'To Do', color: '#c4c4c4' },
+        { id: 's2', label: 'In Dev', color: '#fdab3d' },
+        { id: 's3', label: 'Review', color: '#579bfc' },
+        { id: 's4', label: 'QA', color: '#a25ddc' },
+        { id: 's5', label: 'Done', color: '#00c875' },
+      ]}},
+      { title: 'Story Points', type: 'NUMBER' as const },
+      { title: 'Type', type: 'DROPDOWN' as const, settings: { options: [
+        { id: 'o1', label: 'Feature' },
+        { id: 'o2', label: 'Bug' },
+        { id: 'o3', label: 'Chore' },
+        { id: 'o4', label: 'Spike' },
+      ]}},
+      { title: 'Priority', type: 'PRIORITY' as const, settings: { labels: [
+        { id: 'p1', label: 'Critical', color: '#e2445c' },
+        { id: 'p2', label: 'High', color: '#fdab3d' },
+        { id: 'p3', label: 'Medium', color: '#579bfc' },
+        { id: 'p4', label: 'Low', color: '#c4c4c4' },
+      ]}},
+      { title: 'Time Tracked', type: 'TIME_TRACKING' as const },
+      { title: 'Due Date', type: 'DATE' as const },
+    ],
+  },
+  {
+    name: 'Client Onboarding',
+    description: 'Standardized checklist for onboarding new clients or customers',
+    color: '#037f4c',
+    groups: ['Welcome & Setup', 'Discovery & Audit', 'Kickoff', 'Ongoing Support'],
+    columns: [
+      { title: 'Owner', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'Not Started', color: '#c4c4c4' },
+        { id: 's2', label: 'In Progress', color: '#fdab3d' },
+        { id: 's3', label: 'Done', color: '#00c875' },
+        { id: 's4', label: 'Blocked', color: '#e2445c' },
+      ]}},
+      { title: 'Due Date', type: 'DATE' as const },
+      { title: 'Priority', type: 'PRIORITY' as const, settings: { labels: [
+        { id: 'p1', label: 'Critical', color: '#e2445c' },
+        { id: 'p2', label: 'High', color: '#fdab3d' },
+        { id: 'p3', label: 'Medium', color: '#579bfc' },
+        { id: 'p4', label: 'Low', color: '#c4c4c4' },
+      ]}},
+      { title: 'Completed', type: 'CHECKBOX' as const },
+      { title: 'Notes', type: 'LONG_TEXT' as const },
+    ],
+  },
+  {
+    name: 'HR Onboarding',
+    description: 'Employee onboarding checklist from offer to first 90 days',
+    color: '#9cd326',
+    groups: ['Pre-joining', 'Day 1', 'Week 1', 'Month 1', '90-Day Review'],
+    columns: [
+      { title: 'Responsible', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'Pending', color: '#c4c4c4' },
+        { id: 's2', label: 'In Progress', color: '#fdab3d' },
+        { id: 's3', label: 'Complete', color: '#00c875' },
+      ]}},
+      { title: 'Due Date', type: 'DATE' as const },
+      { title: 'Department', type: 'DROPDOWN' as const, settings: { options: [
+        { id: 'o1', label: 'HR' },
+        { id: 'o2', label: 'IT' },
+        { id: 'o3', label: 'Manager' },
+        { id: 'o4', label: 'Admin' },
+      ]}},
+      { title: 'Completed', type: 'CHECKBOX' as const },
+      { title: 'Notes', type: 'LONG_TEXT' as const },
+    ],
+  },
+  {
+    name: 'Content Calendar',
+    description: 'Plan and schedule content across all channels',
+    color: '#ff158a',
+    groups: ['This Week', 'Next Week', 'This Month', 'Ideas Backlog'],
+    columns: [
+      { title: 'Author', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'Draft', color: '#c4c4c4' },
+        { id: 's2', label: 'In Review', color: '#fdab3d' },
+        { id: 's3', label: 'Approved', color: '#579bfc' },
+        { id: 's4', label: 'Published', color: '#00c875' },
+      ]}},
+      { title: 'Publish Date', type: 'DATE' as const },
+      { title: 'Platform', type: 'TAGS' as const, settings: { options: [
+        { id: 'o1', label: 'Blog' },
+        { id: 'o2', label: 'LinkedIn' },
+        { id: 'o3', label: 'Twitter' },
+        { id: 'o4', label: 'Newsletter' },
+        { id: 'o5', label: 'YouTube' },
+      ]}},
+      { title: 'Content Link', type: 'URL' as const },
+      { title: 'Brief', type: 'LONG_TEXT' as const },
+    ],
+  },
+  {
+    name: 'Weekly Operations',
+    description: 'Track recurring operational tasks and team accountability',
+    color: '#66ccff',
+    groups: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+    columns: [
+      { title: 'Owner', type: 'PEOPLE' as const },
+      { title: 'Status', type: 'STATUS' as const, settings: { labels: [
+        { id: 's1', label: 'To Do', color: '#c4c4c4' },
+        { id: 's2', label: 'Done', color: '#00c875' },
+        { id: 's3', label: 'Skipped', color: '#fdab3d' },
+      ]}},
+      { title: 'Time', type: 'TIME_TRACKING' as const },
+      { title: 'Category', type: 'DROPDOWN' as const, settings: { options: [
+        { id: 'o1', label: 'Admin' },
+        { id: 'o2', label: 'Client Work' },
+        { id: 'o3', label: 'Internal' },
+        { id: 'o4', label: 'Reporting' },
+      ]}},
+      { title: 'Recurring', type: 'CHECKBOX' as const },
+      { title: 'Notes', type: 'LONG_TEXT' as const },
+    ],
+  },
+];

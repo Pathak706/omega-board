@@ -1,9 +1,11 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../../types/api.types';
 import * as commentService from './comments.service';
+import * as notificationService from '../notifications/notifications.service';
 import { sendSuccess, sendCreated, sendNoContent } from '../../utils/response';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { boardEvents } from '../../websocket/socket';
+import { prisma } from '../../config/database';
 
 // Get comments for an item with cursor-based pagination
 export const getCommentsByItem = asyncHandler(
@@ -55,6 +57,23 @@ export const createComment = asyncHandler(
     // Emit WebSocket event
     boardEvents.commentCreated(boardId, itemId!, comment, userId);
 
+    // Fire-and-forget notifications
+    const actorName = `${comment.author.firstName} ${comment.author.lastName}`;
+    const item = await prisma.item.findUnique({
+      where: { id: itemId! },
+      select: { name: true, assignees: { select: { userId: true } } },
+    });
+    if (item) {
+      // Notify @mentions
+      const mentions = (req.body.mentions || []) as string[];
+      for (const mentionedId of mentions) {
+        notificationService.notifyMention(mentionedId, userId, itemId!, boardId, item.name, actorName);
+      }
+      // Notify assignees about new comment on their item
+      const assigneeIds = item.assignees.map((a) => a.userId).filter((id) => !mentions.includes(id));
+      notificationService.notifyCommentOnItem(assigneeIds, userId, itemId!, boardId, comment.id, item.name, actorName);
+    }
+
     return sendCreated(res, { comment });
   }
 );
@@ -73,6 +92,17 @@ export const createReply = asyncHandler(
 
     // Emit WebSocket event
     boardEvents.commentCreated(boardId, itemId, reply, userId);
+
+    // Notify parent comment author about the reply
+    const parentComment = await prisma.comment.findUnique({ where: { id: commentId! }, select: { authorId: true } });
+    if (parentComment) {
+      const item = await prisma.item.findUnique({ where: { id: itemId }, select: { name: true } });
+      const actorName = `${reply.author.firstName} ${reply.author.lastName}`;
+      notificationService.notifyCommentReply(
+        parentComment.authorId, userId, itemId, boardId, reply.id,
+        item?.name || 'item', actorName
+      );
+    }
 
     return sendCreated(res, { comment: reply });
   }

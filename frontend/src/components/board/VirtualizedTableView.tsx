@@ -59,22 +59,28 @@ export const VirtualizedTableView = memo(function VirtualizedTableView({
       | { type: 'group'; group: Group; itemCount: number }
       | { type: 'item'; item: Item; group: Group }
       | { type: 'add-item'; group: Group }
+      | { type: 'group-footer'; group: Group; groupItems: Item[] }
     > = [];
 
     groups.forEach((group) => {
       const groupItems = items.filter((item) => item.groupId === group.id);
-      
+
       // Group header row
       rows.push({ type: 'group', group, itemCount: groupItems.length });
-      
+
       // Item rows
       groupItems.forEach((item) => {
         rows.push({ type: 'item', item, group });
       });
-      
+
       // Add item row
       if (onItemCreate) {
         rows.push({ type: 'add-item', group });
+      }
+
+      // Group footer with aggregations (only if items exist)
+      if (groupItems.length > 0) {
+        rows.push({ type: 'group-footer', group, groupItems });
       }
     });
 
@@ -207,6 +213,14 @@ export const VirtualizedTableView = memo(function VirtualizedTableView({
                     group={row.group}
                     columns={columns}
                     onCreate={onItemCreate}
+                  />
+                )}
+
+                {row.type === 'group-footer' && (
+                  <GroupFooterRow
+                    group={row.group}
+                    groupItems={row.groupItems}
+                    columns={columns}
                   />
                 )}
               </div>
@@ -545,9 +559,239 @@ const CellRenderer = memo(function CellRenderer({
       );
     }
 
+    case 'TIME_TRACKING': {
+      const running = val?.running as boolean;
+      const duration = (val?.duration as number) || 0;
+      const startDate = val?.startDate as string | undefined;
+
+      // Calculate current duration if running
+      let totalSeconds = duration;
+      if (running && startDate) {
+        totalSeconds += Math.floor((Date.now() - new Date(startDate).getTime()) / 1000);
+      }
+
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const secs = totalSeconds % 60;
+      const display = hours > 0
+        ? `${hours}h ${String(minutes).padStart(2, '0')}m`
+        : minutes > 0
+        ? `${minutes}m ${String(secs).padStart(2, '0')}s`
+        : `${secs}s`;
+
+      return (
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              if (running) {
+                // Stop: accumulate elapsed time into duration
+                const elapsed = startDate
+                  ? Math.floor((Date.now() - new Date(startDate).getTime()) / 1000)
+                  : 0;
+                onUpdate({ running: false, duration: duration + elapsed, startDate: null });
+              } else {
+                // Start: record start time
+                onUpdate({ running: true, duration, startDate: new Date().toISOString() });
+              }
+            }}
+            className={cn(
+              'p-0.5 rounded transition-colors',
+              running
+                ? 'text-red-500 hover:bg-red-50'
+                : 'text-green-500 hover:bg-green-50'
+            )}
+            title={running ? 'Stop timer' : 'Start timer'}
+          >
+            {running ? '⏸' : '▶'}
+          </button>
+          <span className={cn('text-xs font-mono', running ? 'text-red-600 font-semibold' : 'text-gray-600')}>
+            {totalSeconds > 0 ? display : '-'}
+          </span>
+        </div>
+      );
+    }
+
+    case 'PRIORITY': {
+      const label = val?.label as string;
+      const priorityColors: Record<string, string> = {
+        Critical: '#e2445c',
+        High: '#fdab3d',
+        Medium: '#579bfc',
+        Low: '#c4c4c4',
+      };
+      const color = (val?.color as string) || priorityColors[label] || '#c4c4c4';
+      return label ? (
+        <span
+          className="px-2 py-0.5 rounded text-xs font-medium text-white"
+          style={{ backgroundColor: color }}
+        >
+          {label}
+        </span>
+      ) : (
+        <span className="text-gray-400">-</span>
+      );
+    }
+
+    case 'CREATION_LOG': {
+      const createdAt = val?.createdAt as string;
+      return (
+        <span className="text-xs text-gray-500">
+          {createdAt ? new Date(createdAt).toLocaleDateString() : '-'}
+        </span>
+      );
+    }
+
+    case 'LAST_UPDATED': {
+      const updatedAt = val?.updatedAt as string;
+      return (
+        <span className="text-xs text-gray-500">
+          {updatedAt ? new Date(updatedAt).toLocaleDateString() : '-'}
+        </span>
+      );
+    }
+
+    case 'AUTO_NUMBER': {
+      const num = val?.value as number;
+      return <span className="text-xs text-gray-500 font-mono">{num ?? '-'}</span>;
+    }
+
+    case 'FORMULA': {
+      const result = val?.result;
+      const error = val?.error as string | undefined;
+      if (error) {
+        return <span className="text-xs text-red-400" title={error}>ERR</span>;
+      }
+      if (result === null || result === undefined) {
+        return <span className="text-gray-400">-</span>;
+      }
+      return (
+        <span className="text-xs text-gray-700 font-mono">
+          {typeof result === 'number' ? result.toLocaleString() : String(result)}
+        </span>
+      );
+    }
+
     default:
       return <span className="text-gray-400">-</span>;
   }
+});
+
+// ============================================================================
+// GROUP FOOTER ROW (Aggregations)
+// ============================================================================
+
+interface GroupFooterRowProps {
+  group: Group;
+  groupItems: Item[];
+  columns: Column[];
+}
+
+function computeAggregation(column: Column, items: Item[]): string | null {
+  const values = items
+    .map((item) => item.values?.find((v) => v.columnId === column.id)?.value as Record<string, unknown> | undefined)
+    .filter(Boolean) as Record<string, unknown>[];
+
+  if (values.length === 0) return null;
+
+  switch (column.type) {
+    case 'NUMBER': {
+      const nums = values.map((v) => v.number as number).filter((n) => n !== undefined && n !== null);
+      if (nums.length === 0) return null;
+      const sum = nums.reduce((a, b) => a + b, 0);
+      return `Sum: ${sum.toLocaleString()} | Avg: ${(sum / nums.length).toFixed(1)}`;
+    }
+    case 'STATUS':
+    case 'PRIORITY': {
+      const counts: Record<string, number> = {};
+      values.forEach((v) => {
+        const label = v.label as string;
+        if (label) counts[label] = (counts[label] || 0) + 1;
+      });
+      const entries = Object.entries(counts);
+      if (entries.length === 0) return null;
+      return entries.map(([l, c]) => `${l}: ${c}`).join(' | ');
+    }
+    case 'CHECKBOX': {
+      const checked = values.filter((v) => v.checked === true).length;
+      return `${checked}/${values.length} checked`;
+    }
+    case 'RATING': {
+      const ratings = values.map((v) => v.rating as number).filter((r) => r > 0);
+      if (ratings.length === 0) return null;
+      const avg = ratings.reduce((a, b) => a + b, 0) / ratings.length;
+      return `Avg: ${avg.toFixed(1)} ★`;
+    }
+    case 'TIME_TRACKING': {
+      const totalSecs = values.reduce((sum, v) => {
+        const dur = (v.duration as number) || 0;
+        return sum + dur;
+      }, 0);
+      if (totalSecs === 0) return null;
+      const h = Math.floor(totalSecs / 3600);
+      const m = Math.floor((totalSecs % 3600) / 60);
+      return h > 0 ? `${h}h ${m}m total` : `${m}m total`;
+    }
+    case 'PEOPLE': {
+      const uniqueIds = new Set<string>();
+      values.forEach((v) => {
+        const people = v.people as { id: string }[] | undefined;
+        people?.forEach((p) => uniqueIds.add(p.id));
+      });
+      return uniqueIds.size > 0 ? `${uniqueIds.size} people` : null;
+    }
+    case 'DATE': {
+      const dates = values.map((v) => v.date as string).filter(Boolean).map((d) => new Date(d).getTime());
+      if (dates.length === 0) return null;
+      const earliest = new Date(Math.min(...dates)).toLocaleDateString();
+      const latest = new Date(Math.max(...dates)).toLocaleDateString();
+      return earliest === latest ? earliest : `${earliest} - ${latest}`;
+    }
+    default:
+      return null;
+  }
+}
+
+const GroupFooterRow = memo(function GroupFooterRow({
+  group: _group,
+  groupItems,
+  columns,
+}: GroupFooterRowProps) {
+  const totalWidth = NAME_COLUMN_WIDTH + columns.reduce(
+    (sum, col) => sum + ((col as any).width || DEFAULT_COLUMN_WIDTH),
+    0
+  );
+
+  return (
+    <div
+      className="flex items-center h-full border-b border-gray-200 bg-gray-50/80"
+      style={{ width: totalWidth }}
+    >
+      {/* Name column - count */}
+      <div
+        className="flex items-center px-4 text-xs text-gray-500 font-medium"
+        style={{ width: NAME_COLUMN_WIDTH, minWidth: NAME_COLUMN_WIDTH }}
+      >
+        {groupItems.length} items
+      </div>
+
+      {/* Aggregation cells */}
+      {columns.map((col) => {
+        const agg = computeAggregation(col, groupItems);
+        return (
+          <div
+            key={col.id}
+            className="flex items-center px-3 border-l border-gray-100"
+            style={{ width: (col as any).width || DEFAULT_COLUMN_WIDTH, minWidth: (col as any).width || DEFAULT_COLUMN_WIDTH }}
+          >
+            {agg ? (
+              <span className="text-[11px] text-gray-500 truncate">{agg}</span>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
 });
 
 // ============================================================================

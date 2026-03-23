@@ -18,10 +18,11 @@ export type FilterOperator =
   | PeopleOperator 
   | CheckboxOperator;
 
-export type ColumnType = 
-  | 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'STATUS' | 'DATE' | 'TIMELINE' 
-  | 'PEOPLE' | 'CHECKBOX' | 'URL' | 'EMAIL' | 'PHONE' | 'RATING' 
-  | 'DROPDOWN' | 'TAGS' | 'DEPENDENCY' | 'FILES' | 'FORMULA' | 'MIRROR';
+export type ColumnType =
+  | 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'STATUS' | 'DATE' | 'TIMELINE'
+  | 'PEOPLE' | 'CHECKBOX' | 'URL' | 'EMAIL' | 'PHONE' | 'RATING'
+  | 'DROPDOWN' | 'TAGS' | 'DEPENDENCY' | 'FILES' | 'FORMULA' | 'MIRROR'
+  | 'TIME_TRACKING' | 'CREATION_LOG' | 'LAST_UPDATED' | 'AUTO_NUMBER' | 'PRIORITY' | 'CONNECT_BOARDS';
 
 // Operator definitions per column type
 export const OPERATORS_BY_TYPE: Record<ColumnType, { value: FilterOperator; label: string }[]> = {
@@ -144,6 +145,37 @@ export const OPERATORS_BY_TYPE: Record<ColumnType, { value: FilterOperator; labe
   MIRROR: [
     { value: 'contains', label: 'contains' },
     { value: 'isEmpty', label: 'is empty' },
+  ],
+  TIME_TRACKING: [
+    { value: 'gt', label: 'greater than' },
+    { value: 'lt', label: 'less than' },
+    { value: 'isEmpty', label: 'is empty' },
+    { value: 'isNotEmpty', label: 'is not empty' },
+  ],
+  CREATION_LOG: [
+    { value: 'before', label: 'before' },
+    { value: 'after', label: 'after' },
+    { value: 'isEmpty', label: 'is empty' },
+  ],
+  LAST_UPDATED: [
+    { value: 'before', label: 'before' },
+    { value: 'after', label: 'after' },
+    { value: 'isEmpty', label: 'is empty' },
+  ],
+  AUTO_NUMBER: [
+    { value: 'equals', label: 'is' },
+    { value: 'gt', label: 'greater than' },
+    { value: 'lt', label: 'less than' },
+  ],
+  PRIORITY: [
+    { value: 'equals', label: 'is' },
+    { value: 'notEquals', label: 'is not' },
+    { value: 'isEmpty', label: 'is empty' },
+    { value: 'isNotEmpty', label: 'is not empty' },
+  ],
+  CONNECT_BOARDS: [
+    { value: 'isEmpty', label: 'has no connections' },
+    { value: 'isNotEmpty', label: 'has connections' },
   ],
 };
 
