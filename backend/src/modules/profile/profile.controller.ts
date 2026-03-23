@@ -18,7 +18,7 @@ const SALT_ROUNDS = 12;
 const updateProfileSchema = z.object({
   firstName: z.string().min(1).max(100).optional(),
   lastName: z.string().min(1).max(100).optional(),
-  avatarUrl: z.string().url().max(500).nullable().optional(),
+  avatarUrl: z.string().max(5000000).nullable().optional(), // accepts base64 data URIs or URLs
   timezone: z.string().max(50).optional(),
   locale: z.string().max(10).optional(),
 });
