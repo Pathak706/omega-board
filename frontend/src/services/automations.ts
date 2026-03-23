@@ -111,4 +111,18 @@ export const AUTOMATION_RECIPES = [
     triggerConfig: {},
     actions: [{ type: 'notify', config: { message: 'New item "{itemName}" was created by {userName}' } }],
   },
+  {
+    name: 'Email team when status is Done',
+    description: 'Send an email notification when any item is marked as Done',
+    triggerType: 'STATUS_CHANGE',
+    triggerConfig: { value: 'Done' },
+    actions: [{ type: 'send_email', config: { subject: 'Completed: {itemName}', body: '{itemName} has been completed by {userName}', to: [] } }],
+  },
+  {
+    name: 'Email on new item created',
+    description: 'Send an email whenever a new item is added to the board',
+    triggerType: 'ITEM_CREATED',
+    triggerConfig: {},
+    actions: [{ type: 'send_email', config: { subject: 'New: {itemName}', body: 'A new item "{itemName}" was created by {userName}', to: [] } }],
+  },
 ];

@@ -19,6 +19,17 @@ const envSchema = z.object({
   AZURE_AD_CLIENT_ID: z.string().optional(),
   AZURE_AD_CLIENT_SECRET: z.string().optional(),
   AZURE_AD_REDIRECT_URI: z.string().default('http://localhost:3001/api/v1/auth/azure/callback'),
+  // MinIO / S3-compatible storage (optional — falls back to local disk)
+  MINIO_ENDPOINT: z.string().optional(),
+  MINIO_PORT: z.string().default('9000').transform(Number),
+  MINIO_ACCESS_KEY: z.string().optional(),
+  MINIO_SECRET_KEY: z.string().optional(),
+  MINIO_BUCKET: z.string().default('omega-uploads'),
+  MINIO_USE_SSL: z.string().default('false').transform((v) => v === 'true'),
+  MINIO_PUBLIC_URL: z.string().optional(), // Public URL prefix for serving files (e.g., https://cdn.example.com)
+  // Email (Resend)
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('Omega Board <notifications@updates.omega-board.com>'),
   // Omega Sync API Key
   OMEGA_SYNC_API_KEY: z.string().optional(),
   // Anthropic API Key (for diary scan AI extraction)
@@ -56,6 +67,21 @@ export const config = {
     clientSecret: env.AZURE_AD_CLIENT_SECRET,
     redirectUri: env.AZURE_AD_REDIRECT_URI,
     enabled: !!(env.AZURE_AD_TENANT_ID && env.AZURE_AD_CLIENT_ID && env.AZURE_AD_CLIENT_SECRET),
+  },
+  minio: {
+    endpoint: env.MINIO_ENDPOINT,
+    port: env.MINIO_PORT,
+    accessKey: env.MINIO_ACCESS_KEY,
+    secretKey: env.MINIO_SECRET_KEY,
+    bucket: env.MINIO_BUCKET,
+    useSSL: env.MINIO_USE_SSL,
+    publicUrl: env.MINIO_PUBLIC_URL,
+    enabled: !!(env.MINIO_ENDPOINT && env.MINIO_ACCESS_KEY && env.MINIO_SECRET_KEY),
+  },
+  email: {
+    resendApiKey: env.RESEND_API_KEY,
+    from: env.EMAIL_FROM,
+    enabled: !!env.RESEND_API_KEY,
   },
   omegaSyncApiKey: env.OMEGA_SYNC_API_KEY,
   anthropicApiKey: env.ANTHROPIC_API_KEY,

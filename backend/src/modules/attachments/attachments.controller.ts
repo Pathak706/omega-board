@@ -3,6 +3,7 @@ import { AuthenticatedRequest } from '../../types/api.types';
 import * as attachmentService from './attachments.service';
 import { sendSuccess, sendCreated, sendNoContent, createPaginationMeta } from '../../utils/response';
 import { asyncHandler } from '../../utils/asyncHandler';
+import { uploadFile } from '../../services/storage';
 
 export const getAttachmentsByItem = asyncHandler(
   async (req: AuthenticatedRequest, res: Response) => {
@@ -54,12 +55,15 @@ export const uploadAttachment = asyncHandler(
       return res.status(400).json({ message: 'No file uploaded' });
     }
 
-    // Create the attachment record with the uploaded file info
+    // Upload to MinIO/local via storage service
+    const result = await uploadFile(file, 'attachments');
+
+    // Create the attachment record
     const attachment = await attachmentService.createAttachment(itemId!, userId, {
       fileName: file.originalname,
-      fileUrl: `/uploads/${file.filename}`,
-      fileSize: file.size,
-      mimeType: file.mimetype,
+      fileUrl: result.url,
+      fileSize: result.size,
+      mimeType: result.mimeType,
     });
 
     return sendCreated(res, attachment);

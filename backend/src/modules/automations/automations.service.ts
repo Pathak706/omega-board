@@ -1,6 +1,7 @@
 import { prisma } from '../../config/database';
 import { AutomationTrigger, Prisma } from '@prisma/client';
 import * as notificationService from '../notifications/notifications.service';
+import { sendEmail, notificationEmail } from '../../services/email';
 import { AppError } from '../../utils/AppError';
 
 type JsonValue = Prisma.InputJsonValue;
@@ -317,6 +318,39 @@ async function executeAction(
         data: { groupId: targetGroupId },
       });
       return { movedTo: targetGroupId };
+    }
+
+    case 'send_email': {
+      const toEmails = (action.config.to || []) as string[];
+      const subject = interpolateTemplate(
+        (action.config.subject as string) || 'Update from Omega Board',
+        ctx
+      );
+      const body = interpolateTemplate(
+        (action.config.body as string) || '{itemName} was updated by {userName}',
+        ctx
+      );
+
+      if (toEmails.length === 0) return { skipped: 'no recipients' };
+
+      // Look up board name for the email template
+      const board = await prisma.board.findUnique({ where: { id: boardId }, select: { name: true } });
+
+      const emailContent = notificationEmail({
+        recipientName: 'Team',
+        title: subject,
+        body,
+        boardName: board?.name,
+        itemName: ctx.itemName,
+      });
+
+      const result = await sendEmail({
+        to: toEmails,
+        subject: emailContent.subject,
+        html: emailContent.html,
+      });
+
+      return { emailed: toEmails.length, messageId: result.id, error: result.error };
     }
 
     default:

@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
 import * as controller from './diary-scan.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { AppError } from '../../utils/AppError.js';
@@ -13,24 +12,8 @@ const router = Router();
 router.use(authenticate);
 
 // ============================================================================
-// MULTER CONFIG (images + PDFs + documents)
+// MULTER CONFIG — memory storage, files go to MinIO/local via storage service
 // ============================================================================
-
-const uploadsDir = path.join(process.cwd(), 'uploads', 'diary-scans');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, uploadsDir);
-  },
-  filename: (_req, file, cb) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = path.extname(file.originalname);
-    cb(null, `diary-${uniqueSuffix}${ext}`);
-  },
-});
 
 const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
   const allowed = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.gif', '.pdf', '.doc', '.docx'];
@@ -43,7 +26,7 @@ const fileFilter = (_req: Request, file: Express.Multer.File, cb: multer.FileFil
 };
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter,
 });

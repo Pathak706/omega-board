@@ -21,6 +21,7 @@ const ACTION_LABELS: Record<string, string> = {
   assign_person: 'Assign person',
   create_item: 'Create item',
   move_to_group: 'Move to group',
+  send_email: 'Send email',
 };
 
 interface Props {

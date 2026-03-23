@@ -5,6 +5,7 @@ import { runAgentPipeline } from './diary-scan.pipeline.js';
 import { sendSuccess, sendCreated, sendPaginated } from '../../utils/response.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { emitToScan } from '../../websocket/socket.js';
+import { uploadFile } from '../../services/storage.js';
 
 export const uploadScan = asyncHandler(
   async (req: AuthenticatedRequest, res: Response) => {
@@ -16,7 +17,13 @@ export const uploadScan = asyncHandler(
       return res.status(400).json({ success: false, message: 'No files uploaded' });
     }
 
-    const fileUrls = files.map((f) => f.path);
+    // Upload each file to MinIO/local via storage service
+    const fileUrls: string[] = [];
+    for (const file of files) {
+      const result = await uploadFile(file, 'diary-scans');
+      fileUrls.push(result.url);
+    }
+
     const scan = await diaryScanService.createScan(workspaceId!, userId, fileUrls);
     return sendCreated(res, scan);
   }

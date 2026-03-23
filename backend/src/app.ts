@@ -43,6 +43,7 @@ import notificationsRouter from './modules/notifications/notifications.routes.js
 import automationsRouter from './modules/automations/automations.routes.js';
 import formsRouter from './modules/forms/forms.routes.js';
 import webhooksRouter from './modules/webhooks/webhooks.routes.js';
+import emailRouter from './modules/email/email.routes.js';
 
 const app: Express = express();
 
@@ -184,6 +185,9 @@ app.use('/api/v1/forms', formsRouter);
 
 // Webhooks (outbound)
 app.use('/api/v1/webhooks', webhooksRouter);
+
+// Email (inbound webhook + send)
+app.use('/api/v1/email', emailRouter);
 
 // CRM
 app.use('/api/v1/contacts', contactsRouter);
