@@ -118,6 +118,42 @@ export async function createCompany(
     ownerId?: string;
   }
 ) {
+  // Restore soft-deleted company with same name instead of failing on unique constraint
+  const softDeleted = await prisma.company.findFirst({
+    where: { workspaceId, name: data.name, deletedAt: { not: null } },
+  });
+  if (softDeleted) {
+    return prisma.company.update({
+      where: { id: softDeleted.id },
+      data: {
+        deletedAt: null,
+        createdById: userId,
+        type: data.type,
+        stage: data.stage,
+        industry: data.industry,
+        website: data.website,
+        description: data.description,
+        logoUrl: data.logoUrl,
+        foundedYear: data.foundedYear,
+        headquarters: data.headquarters,
+        employeeCount: data.employeeCount,
+        totalFunding: data.totalFunding,
+        lastRoundSize: data.lastRoundSize,
+        lastRoundDate: data.lastRoundDate ? new Date(data.lastRoundDate) : undefined,
+        valuation: data.valuation,
+        ownershipPct: data.ownershipPct,
+        commitmentAmount: data.commitmentAmount,
+        calledAmount: data.calledAmount,
+        tags: data.tags,
+        customFields: (data.customFields ?? {}) as any,
+        ownerId: data.ownerId,
+      },
+      include: {
+        owner: { select: { id: true, firstName: true, lastName: true, avatarUrl: true } },
+      },
+    });
+  }
+
   const company = await prisma.company.create({
     data: {
       workspaceId,

@@ -116,6 +116,32 @@ export async function getProductById(id: string) {
 // ============================================================================
 
 export async function createProduct(workspaceId: string, userId: string, data: CreateProductData) {
+  // Restore soft-deleted product with same name instead of failing on unique constraint
+  const softDeleted = await prisma.product.findFirst({
+    where: { workspaceId, name: data.name, deletedAt: { not: null } },
+  });
+  if (softDeleted) {
+    return prisma.product.update({
+      where: { id: softDeleted.id },
+      data: {
+        deletedAt: null,
+        createdById: userId,
+        category: data.category,
+        subCategory: data.subCategory,
+        description: data.description,
+        provider: data.provider,
+        isActive: data.isActive ?? true,
+        commissionRate: data.commissionRate,
+        commissionStructure: (data.commissionStructure ?? undefined) as any,
+        tags: data.tags ?? [],
+        customFields: (data.customFields ?? {}) as any,
+      },
+      include: {
+        createdBy: { select: { id: true, firstName: true, lastName: true } },
+      },
+    });
+  }
+
   const product = await prisma.product.create({
     data: {
       workspaceId,

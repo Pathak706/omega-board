@@ -11,7 +11,7 @@ const envSchema = z.object({
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   RATE_LIMIT_WINDOW_MS: z.string().default('60000').transform(Number), // 1 minute window
-  RATE_LIMIT_MAX_REQUESTS: z.string().default('500').transform(Number), // 500 requests per minute
+  RATE_LIMIT_MAX_REQUESTS: z.string().default('1000').transform(Number), // 1000 requests per minute (Railway env may override)
   MEILISEARCH_HOST: z.string().default('http://localhost:7700'),
   MEILISEARCH_API_KEY: z.string().default(''),
   // Azure AD (optional - for SSO)

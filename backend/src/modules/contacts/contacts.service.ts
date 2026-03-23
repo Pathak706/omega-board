@@ -165,6 +165,43 @@ export async function createContact(
   userId: string,
   data: CreateContactData
 ) {
+  // Restore soft-deleted contact with same email instead of failing on unique constraint
+  if (data.email) {
+    const softDeleted = await prisma.contact.findFirst({
+      where: { workspaceId, email: data.email, deletedAt: { not: null } },
+    });
+    if (softDeleted) {
+      return prisma.contact.update({
+        where: { id: softDeleted.id },
+        data: {
+          deletedAt: null,
+          createdById: userId,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          phone: data.phone,
+          title: data.title,
+          type: data.type as any,
+          status: data.status as any,
+          source: data.source as any,
+          leadScore: data.leadScore,
+          avatarUrl: data.avatarUrl,
+          linkedinUrl: data.linkedinUrl,
+          notes: data.notes,
+          tags: data.tags ?? [],
+          customFields: (data.customFields ?? {}) as any,
+          companyId: data.companyId || undefined,
+          ownerId: data.ownerId || undefined,
+          referredById: data.referredById || undefined,
+          portalAccess: data.portalAccess,
+          customerPortalId: data.customerPortalId,
+        } as any,
+        include: {
+          company: { select: { id: true, name: true } },
+        },
+      });
+    }
+  }
+
   const contact = await prisma.contact.create({
     data: {
       workspaceId,

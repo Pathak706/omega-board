@@ -65,7 +65,9 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
 }));
 
-// General rate limiter - generous for normal usage
+// General rate limiter — default 1000 req/min
+// IMPORTANT: Railway env vars RATE_LIMIT_MAX_REQUESTS and RATE_LIMIT_WINDOW_MS
+// override these defaults. Set them to at least 1000 / 60000 for demo usage.
 const limiter = rateLimit({
   windowMs: config.rateLimitWindowMs,
   max: config.rateLimitMaxRequests,

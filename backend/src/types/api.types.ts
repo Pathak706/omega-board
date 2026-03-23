@@ -21,6 +21,13 @@ export interface ApiError {
 export interface ResponseMeta {
   pagination?: PaginationMeta;
   timestamp?: string;
+  // Flattened pagination fields (used by sendPaginated)
+  page?: number;
+  limit?: number;
+  total?: number;
+  totalPages?: number;
+  hasNext?: boolean;
+  hasPrev?: boolean;
 }
 
 export interface PaginationMeta {

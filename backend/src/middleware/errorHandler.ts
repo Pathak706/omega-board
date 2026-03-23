@@ -33,9 +33,18 @@ export function errorHandler(
 
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     const status = err.code === 'P2025' ? 404 : err.code === 'P2002' ? 409 : 400;
-    const message = err.code === 'P2025' ? 'Record not found'
-      : err.code === 'P2002' ? 'A record with this value already exists'
-      : `Database error: ${err.code}`;
+    let message: string;
+    if (err.code === 'P2025') {
+      message = 'Record not found';
+    } else if (err.code === 'P2002') {
+      const fields = (err.meta?.target as string[]) || [];
+      const fieldHint = fields.length > 0
+        ? fields.filter(f => f !== 'workspaceId' && f !== 'workspace_id').join(', ')
+        : 'value';
+      message = `A record with this ${fieldHint} already exists in this workspace`;
+    } else {
+      message = `Database error: ${err.code}`;
+    }
     res.status(status).json({ status: 'error', message });
     return;
   }

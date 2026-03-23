@@ -34,8 +34,12 @@ export function sendPaginated<T>(
     success: true,
     data,
     meta: {
-      pagination,
-      timestamp: new Date().toISOString(),
+      page: pagination.page,
+      limit: pagination.limit,
+      total: pagination.total,
+      totalPages: pagination.totalPages,
+      hasNext: pagination.hasNext,
+      hasPrev: pagination.hasPrev,
     },
   };
   return res.status(200).json(response);
