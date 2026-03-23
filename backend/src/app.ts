@@ -150,10 +150,16 @@ app.use('/api/v1/views', viewsRouter);
 // Search
 app.use('/api/v1/search', searchRouter);
 
+// Forms (public + admin) — MUST be before permissionsRouter which has global auth on /api/v1
+app.use('/api/v1/forms', formsRouter);
+
+// Email (inbound webhook is public) — MUST be before permissionsRouter
+app.use('/api/v1/email', emailRouter);
+
 // Omega Sync (API key authenticated - must be before permissionsRouter)
 app.use('/api/v1/sync', syncRouter);
 
-// Permissions (workspace members, roles)
+// Permissions (workspace members, roles) — mounts at /api/v1 with authenticate middleware
 app.use('/api/v1', permissionsRouter);
 
 // User profile
@@ -180,14 +186,8 @@ app.use('/api/v1/notifications', notificationsRouter);
 // Automations
 app.use('/api/v1/automations', automationsRouter);
 
-// Forms (public + admin)
-app.use('/api/v1/forms', formsRouter);
-
 // Webhooks (outbound)
 app.use('/api/v1/webhooks', webhooksRouter);
-
-// Email (inbound webhook + send)
-app.use('/api/v1/email', emailRouter);
 
 // CRM
 app.use('/api/v1/contacts', contactsRouter);
